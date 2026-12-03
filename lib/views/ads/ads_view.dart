@@ -7,6 +7,7 @@ import 'package:logger/logger.dart';
 import 'package:telsoworld/core/constants/api_endpoints.dart';
 import 'package:telsoworld/core/services/session_token_store.dart';
 import 'package:telsoworld/core/services/storage_service.dart';
+import 'package:telsoworld/core/widgets/telso_video_player_overlays.dart';
 import 'package:telsoworld/core/widgets/ugc_moderation_sheet.dart';
 import 'package:get/get.dart';
 import 'package:video_player/video_player.dart';
@@ -388,6 +389,8 @@ class _AdsVideoPage extends StatefulWidget {
 class _AdsVideoPageState extends State<_AdsVideoPage>
     with SingleTickerProviderStateMixin {
   VideoPlayerController? _controller;
+  final TelsoVideoEndController _endController = TelsoVideoEndController();
+  bool _showOutro = false;
   File? _cachedVideoFile;
   bool _initialized = false;
   bool _hasError = false;
@@ -548,15 +551,16 @@ class _AdsVideoPageState extends State<_AdsVideoPage>
       try {
         final networkController = VideoPlayerController.networkUrl(
           uri,
-          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: false),
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
         );
         await networkController.initialize();
-        await networkController.setLooping(true);
+        await networkController.setLooping(false);
         if (!mounted) {
           await networkController.dispose();
           return;
         }
         _controller = networkController;
+        _attachEndWatcher(networkController);
         setState(() => _initialized = true);
         if (widget.isActive) {
           networkController.play();
@@ -583,14 +587,18 @@ class _AdsVideoPageState extends State<_AdsVideoPage>
         await file.writeAsBytes(response.bodyBytes, flush: true);
         _cachedVideoFile = file;
 
-        final fileController = VideoPlayerController.file(file);
+        final fileController = VideoPlayerController.file(
+          file,
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
         await fileController.initialize();
-        await fileController.setLooping(true);
+        await fileController.setLooping(false);
         if (!mounted) {
           await fileController.dispose();
           return;
         }
         _controller = fileController;
+        _attachEndWatcher(fileController);
         setState(() => _initialized = true);
         if (widget.isActive) {
           fileController.play();
@@ -605,12 +613,28 @@ class _AdsVideoPageState extends State<_AdsVideoPage>
     if (mounted) setState(() => _hasError = true);
   }
 
+  void _attachEndWatcher(VideoPlayerController c) {
+    _endController.attach(
+      c,
+      isActive: () => mounted && widget.isActive,
+      isMuted: () => false,
+      isManuallyPaused: () => false,
+      onShowOutro: () {
+        if (mounted) setState(() => _showOutro = true);
+      },
+      onHideOutro: () {
+        if (mounted) setState(() => _showOutro = false);
+      },
+    );
+  }
+
   @override
   void didUpdateWidget(covariant _AdsVideoPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.video.id != widget.video.id) {
       _likesCount = widget.video.likesCount;
       _isLiked = widget.video.liked;
+      _showOutro = false;
     } else if (oldWidget.video.likesCount != widget.video.likesCount ||
         oldWidget.video.liked != widget.video.liked) {
       _likesCount = widget.video.likesCount;
@@ -624,6 +648,11 @@ class _AdsVideoPageState extends State<_AdsVideoPage>
       // Call view API only when the video first becomes visible (not on every rebuild).
       if (!oldWidget.isActive) _callViewApi();
     } else {
+      _endController.cancel(
+        onHideOutro: () {
+          if (mounted) setState(() => _showOutro = false);
+        },
+      );
       controller.pause();
       controller.seekTo(Duration.zero);
     }
@@ -631,6 +660,7 @@ class _AdsVideoPageState extends State<_AdsVideoPage>
 
   @override
   void dispose() {
+    _endController.detach();
     _controller?.dispose();
     _heartController.dispose();
     final file = _cachedVideoFile;
@@ -800,21 +830,16 @@ class _AdsVideoPageState extends State<_AdsVideoPage>
               ),
             ),
           ),
+          if (_showOutro)
+            Positioned.fill(
+              child: TelsoVideoOutroOverlay(creatorHandle: widget.video.name),
+            ),
           if (_initialized && _controller != null)
             Positioned(
               left: 0,
               right: 0,
               bottom: 82,
-              child: VideoProgressIndicator(
-                _controller!,
-                allowScrubbing: true,
-                padding: EdgeInsets.zero,
-                colors: const VideoProgressColors(
-                  playedColor: Color(0xFFD70F64),
-                  bufferedColor: Colors.white24,
-                  backgroundColor: Colors.white10,
-                ),
-              ),
+              child: TelsoVideoTimerBar(controller: _controller!),
             ),
         ],
       ),

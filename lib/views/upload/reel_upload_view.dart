@@ -10,6 +10,7 @@ import 'package:path/path.dart' as path;
 import 'package:telsoworld/controllers/main_nav_controller.dart';
 import 'package:telsoworld/core/constants/api_endpoints.dart';
 import 'package:telsoworld/core/services/session_token_store.dart';
+import 'package:telsoworld/core/widgets/telso_video_player_overlays.dart';
 import 'package:video_player/video_player.dart';
 
 const _kUploadPink = Color(0xFFD70F64);
@@ -29,10 +30,12 @@ const _kUploadPink = Color(0xFFD70F64);
 /// ---------------------------------------------------------------------------
 class ReelUploadScreen extends StatefulWidget {
   final String initialMode; // 'reel' | 'post' | 'story' | 'ad'
+  final SelectedAudioTrack? preselectedAudio;
 
   const ReelUploadScreen({
     super.key,
     this.initialMode = 'reel',
+    this.preselectedAudio,
   });
 
   @override
@@ -50,6 +53,8 @@ class _ReelUploadScreenState extends State<ReelUploadScreen> {
 
   File? _selectedFile;
   VideoPlayerController? _videoController;
+  VideoPlayerController? _reusedAudioPreviewCtrl;
+  SelectedAudioTrack? _selectedAudio;
   bool _isVideo = false;
   bool _isPlaying = false;
   bool _isUploading = false;
@@ -76,6 +81,12 @@ class _ReelUploadScreenState extends State<ReelUploadScreen> {
       _activeMode = 'REEL';
     }
 
+    if (widget.preselectedAudio != null) {
+      _selectedAudio = widget.preselectedAudio;
+      _audioTitleController.text = widget.preselectedAudio!.audioTitle;
+      _initReusedAudioPreview(widget.preselectedAudio!.audioUrl);
+    }
+
     // Auto-launch gallery picker on opening if no media selected
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_autoPickerLaunched && _selectedFile == null) {
@@ -88,11 +99,190 @@ class _ReelUploadScreenState extends State<ReelUploadScreen> {
   @override
   void dispose() {
     _videoController?.dispose();
+    _reusedAudioPreviewCtrl?.dispose();
     _captionController.dispose();
     _audioTitleController.dispose();
     _targetUrlController.dispose();
     _budgetController.dispose();
     super.dispose();
+  }
+
+  Future<void> _initReusedAudioPreview(String url) async {
+    await _reusedAudioPreviewCtrl?.dispose();
+    _reusedAudioPreviewCtrl = null;
+    if (url.isEmpty) return;
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) return;
+    try {
+      final audCtrl = VideoPlayerController.networkUrl(
+        uri,
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
+      await audCtrl.initialize();
+      await audCtrl.setLooping(true);
+      await audCtrl.setVolume(1.0);
+      if (!mounted) {
+        await audCtrl.dispose();
+        return;
+      }
+      _reusedAudioPreviewCtrl = audCtrl;
+      if (_isPlaying || (!_isVideo && _selectedFile != null)) {
+        await audCtrl.play();
+      }
+      if (_videoController != null) {
+        await _videoController!.setVolume(0.0);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _clearSelectedAudio() async {
+    await _reusedAudioPreviewCtrl?.pause();
+    await _reusedAudioPreviewCtrl?.dispose();
+    _reusedAudioPreviewCtrl = null;
+    if (_videoController != null) {
+      await _videoController!.setVolume(1.0);
+    }
+    setState(() {
+      _selectedAudio = null;
+      _audioTitleController.clear();
+    });
+  }
+
+  Future<void> _openTrendingAudioPicker() async {
+    List<SelectedAudioTrack> tracks = [];
+    bool loading = true;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          if (loading && tracks.isEmpty) {
+            Future<void>(() async {
+              try {
+                final token = await SessionTokenStore.getToken();
+                final res = await http.get(
+                  Uri.parse('${ApiEndpoints.baseUrl}${ApiEndpoints.audiosList}'),
+                  headers: {
+                    if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+                    'Accept': 'application/json',
+                  },
+                ).timeout(const Duration(seconds: 15));
+                if (res.statusCode == 200) {
+                  final j = jsonDecode(res.body);
+                  final list = (j['data'] as List?)?.whereType<Map<String, dynamic>>() ?? [];
+                  tracks = list.map((e) => SelectedAudioTrack(
+                    sourceVideoId: int.tryParse(e['source_video_id']?.toString() ?? '') ?? 0,
+                    audioId: e['audio_id']?.toString() ?? '',
+                    audioTitle: e['audio_title']?.toString() ?? 'Original Audio',
+                    audioArtist: e['audio_artist']?.toString() ?? '',
+                    audioUrl: ApiEndpoints.mediaUrl(e['audio_url']?.toString() ?? ''),
+                    coverImage: ApiEndpoints.mediaUrl(e['cover_image']?.toString() ?? ''),
+                  )).toList();
+                }
+              } catch (_) {}
+              if (ctx.mounted) {
+                setSheetState(() => loading = false);
+              }
+            });
+          }
+
+          return Container(
+            height: MediaQuery.of(ctx).size.height * 0.65,
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            decoration: const BoxDecoration(
+              color: Color(0xFF161622),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(4)),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Pick Audio from Telso World 🎵',
+                  style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Use sound from trending creator reels in your video or photo',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: loading
+                      ? const Center(child: CircularProgressIndicator(color: _kUploadPink))
+                      : tracks.isEmpty
+                          ? const Center(
+                              child: Text('No audio tracks found yet.', style: TextStyle(color: Colors.white54)),
+                            )
+                          : ListView.builder(
+                              itemCount: tracks.length,
+                              itemBuilder: (_, i) {
+                                final t = tracks[i];
+                                final isCurrent = _selectedAudio?.sourceVideoId == t.sourceVideoId;
+                                return ListTile(
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  leading: Container(
+                                    width: 44,
+                                    height: 44,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(10),
+                                      color: _kUploadPink.withValues(alpha: 0.2),
+                                      image: t.coverImage.isNotEmpty
+                                          ? DecorationImage(image: NetworkImage(t.coverImage), fit: BoxFit.cover)
+                                          : null,
+                                    ),
+                                    child: t.coverImage.isEmpty
+                                        ? const Icon(Icons.music_note_rounded, color: _kUploadPink)
+                                        : null,
+                                  ),
+                                  title: Text(
+                                    t.audioTitle,
+                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text(
+                                    '@${t.audioArtist.replaceAll('@', '')}',
+                                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                                  ),
+                                  trailing: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: isCurrent ? const Color(0xFF10B981) : const Color(0xFF3897F0),
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Text(
+                                      isCurrent ? 'Selected ✓' : 'Use Audio',
+                                      style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                  onTap: () {
+                                    Navigator.of(ctx).pop();
+                                    setState(() {
+                                      _selectedAudio = t;
+                                      _audioTitleController.text = t.audioTitle;
+                                    });
+                                    _initReusedAudioPreview(t.audioUrl);
+                                  },
+                                );
+                              },
+                            ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _onModeChanged(String newMode) {
@@ -198,7 +388,12 @@ class _ReelUploadScreenState extends State<ReelUploadScreen> {
       final ctrl = VideoPlayerController.file(file);
       await ctrl.initialize();
       await ctrl.setLooping(true);
+      await ctrl.setVolume(_selectedAudio != null ? 0.0 : 1.0);
       ctrl.play();
+      if (_selectedAudio != null && _reusedAudioPreviewCtrl != null) {
+        await _reusedAudioPreviewCtrl!.seekTo(Duration.zero);
+        await _reusedAudioPreviewCtrl!.play();
+      }
 
       setState(() {
         _selectedFile = file;
@@ -212,6 +407,10 @@ class _ReelUploadScreenState extends State<ReelUploadScreen> {
         }
       });
     } else {
+      if (_selectedAudio != null && _reusedAudioPreviewCtrl != null) {
+        await _reusedAudioPreviewCtrl!.seekTo(Duration.zero);
+        await _reusedAudioPreviewCtrl!.play();
+      }
       setState(() {
         _selectedFile = file;
         _isVideo = false;
@@ -298,7 +497,16 @@ class _ReelUploadScreenState extends State<ReelUploadScreen> {
         request.fields['video_type'] = (_activeMode == 'AD') ? 'ads' : 'normal';
         request.fields['media_type'] = (_activeMode == 'POST' && !_isVideo) ? 'photo' : 'video';
 
-        if (_audioTitleController.text.trim().isNotEmpty) {
+        if (_selectedAudio != null) {
+          request.fields['audio_source_video_id'] = _selectedAudio!.sourceVideoId.toString();
+          request.fields['audio_id'] = _selectedAudio!.audioId;
+          request.fields['audio_artist'] = _selectedAudio!.audioArtist;
+          request.fields['audio_url'] = _selectedAudio!.audioUrl;
+          request.fields['has_audio'] = 'true';
+          request.fields['audio_title'] = _audioTitleController.text.trim().isNotEmpty
+              ? _audioTitleController.text.trim()
+              : _selectedAudio!.audioTitle;
+        } else if (_audioTitleController.text.trim().isNotEmpty) {
           request.fields['audio_title'] = _audioTitleController.text.trim();
         }
 
@@ -511,9 +719,13 @@ class _ReelUploadScreenState extends State<ReelUploadScreen> {
                                 setState(() {
                                   if (_videoController!.value.isPlaying) {
                                     _videoController!.pause();
+                                    _reusedAudioPreviewCtrl?.pause();
                                     _isPlaying = false;
                                   } else {
                                     _videoController!.play();
+                                    if (_selectedAudio != null) {
+                                      _reusedAudioPreviewCtrl?.play();
+                                    }
                                     _isPlaying = true;
                                   }
                                 });
@@ -532,6 +744,53 @@ class _ReelUploadScreenState extends State<ReelUploadScreen> {
                                 ),
                               ),
                             ),
+                          ),
+
+                        // Reused Audio Pill Banner on Preview
+                        if (_selectedAudio != null)
+                          Positioned(
+                            top: 12,
+                            left: 12,
+                            right: 12,
+                            child: Center(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.72),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: const Color(0xFF00E5FF).withValues(alpha: 0.5)),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.music_note_rounded, color: Color(0xFF00E5FF), size: 15),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        _selectedAudio!.audioTitle,
+                                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    GestureDetector(
+                                      onTap: _clearSelectedAudio,
+                                      child: const Icon(Icons.close_rounded, color: Colors.white70, size: 16),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+
+                        // Live Timer & Progress Bar on Upload Preview
+                        if (_isVideo && _videoController != null && _videoController!.value.isInitialized)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: TelsoVideoTimerBar(controller: _videoController!),
                           ),
                       ],
                     ),
@@ -655,20 +914,66 @@ class _ReelUploadScreenState extends State<ReelUploadScreen> {
         ),
         const Divider(color: Colors.white12, height: 32),
 
-        // Audio Track Input
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.music_note_rounded, color: Colors.white70),
-          title: TextField(
-            controller: _audioTitleController,
-            style: const TextStyle(color: Colors.white, fontSize: 14),
-            decoration: InputDecoration(
-              hintText: 'Add music / sound title...',
-              hintStyle: TextStyle(color: Colors.white.withOpacity(0.4)),
-              border: InputBorder.none,
+        // Audio Track Input + Pick Sound ("Use Audio")
+        if (_selectedAudio != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1E1E24),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFF00E5FF).withValues(alpha: 0.45)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.music_note_rounded, color: Color(0xFF00E5FF), size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _selectedAudio!.audioTitle,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13.5),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        'Using audio from @${_selectedAudio!.audioArtist.replaceAll('@', '')}',
+                        style: const TextStyle(color: Colors.white54, fontSize: 11.5),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  onPressed: _openTrendingAudioPicker,
+                  child: const Text('Change', style: TextStyle(color: Color(0xFF3897F0), fontSize: 12)),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, color: Colors.white54, size: 18),
+                  onPressed: _clearSelectedAudio,
+                ),
+              ],
+            ),
+          )
+        else
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.music_note_rounded, color: Colors.white70),
+            title: TextField(
+              controller: _audioTitleController,
+              style: const TextStyle(color: Colors.white, fontSize: 14),
+              decoration: InputDecoration(
+                hintText: 'Add music / sound title...',
+                hintStyle: TextStyle(color: Colors.white.withOpacity(0.4)),
+                border: InputBorder.none,
+              ),
+            ),
+            trailing: TextButton.icon(
+              onPressed: _openTrendingAudioPicker,
+              icon: const Icon(Icons.library_music_rounded, color: Color(0xFF00E5FF), size: 16),
+              label: const Text('Pick Sound', style: TextStyle(color: Color(0xFF00E5FF), fontSize: 12)),
             ),
           ),
-        ),
         const Divider(color: Colors.white12, height: 24),
 
         // If AD Mode: Budget and Target URL Settings

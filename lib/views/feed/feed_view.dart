@@ -17,7 +17,9 @@ import 'package:telsoworld/views/notifications/notifications_view.dart';
 import 'package:telsoworld/views/upload/reel_upload_view.dart';
 import 'package:telsoworld/core/services/session_token_store.dart';
 import 'package:telsoworld/core/services/storage_service.dart';
+import 'package:telsoworld/core/widgets/telso_video_player_overlays.dart';
 import 'package:telsoworld/core/widgets/ugc_moderation_sheet.dart';
+import 'package:telsoworld/views/audio/audio_detail_screen.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
@@ -79,6 +81,10 @@ class VideoItem {
   final String mediaType; // 'video' | 'photo'
   final bool hasAudio;
   final String audioTitle;
+  final String audioArtist;
+  final String audioId;
+  final String audioUrl;
+  final int? audioSourceVideoId;
   final int likesCount;
   final int sharesCount;
   final int viewCount;
@@ -103,6 +109,10 @@ class VideoItem {
     this.mediaType = 'video',
     this.hasAudio = false,
     this.audioTitle = '',
+    this.audioArtist = '',
+    this.audioId = '',
+    this.audioUrl = '',
+    this.audioSourceVideoId,
     required this.likesCount,
     required this.sharesCount,
     this.viewCount = 0,
@@ -166,6 +176,10 @@ class VideoItem {
       mediaType: isPhoto ? 'photo' : 'video',
       hasAudio: _toBool(json['has_audio'], fallback: true),
       audioTitle: json['audio_title']?.toString() ?? '',
+      audioArtist: json['audio_artist']?.toString() ?? '',
+      audioId: json['audio_id']?.toString() ?? '',
+      audioUrl: _normalizeVideoUrl(json['audio_url']?.toString() ?? ''),
+      audioSourceVideoId: int.tryParse(json['audio_source_video_id']?.toString() ?? ''),
       likesCount: _toInt(json['likes_count']),
       sharesCount: _toInt(json['shares_count']),
       viewCount: _toInt(json['view_count'] ?? json['views_count']),
@@ -694,6 +708,9 @@ class _VideoPageState extends State<_VideoPage>
     with SingleTickerProviderStateMixin {
   final Logger _logger = Logger();
   VideoPlayerController? _controller;
+  VideoPlayerController? _photoAudioCtrl;
+  final TelsoVideoEndController _endController = TelsoVideoEndController();
+  bool _showOutro = false;
   File? _cachedVideoFile;
   late AnimationController _heartController;
   late Animation<double> _heartScale;
@@ -733,6 +750,9 @@ class _VideoPageState extends State<_VideoPage>
 
   Future<void> _initVideo() async {
     if (widget.video.mediaType == 'photo') {
+      if (widget.video.hasAudio && widget.video.audioUrl.isNotEmpty) {
+        _initPhotoAudio(widget.video.audioUrl);
+      }
       if (mounted) {
         setState(() {
           _initialized = true;
@@ -760,6 +780,7 @@ class _VideoPageState extends State<_VideoPage>
           return;
         }
         _controller = controller;
+        _attachEndWatcher(controller);
         setState(() => _initialized = true);
         if (widget.isActive && !_isManuallyPaused) {
           await controller.setVolume(_isMuted ? 0.0 : 1.0);
@@ -782,6 +803,7 @@ class _VideoPageState extends State<_VideoPage>
           return;
         }
         _controller = controller;
+        _attachEndWatcher(controller);
         setState(() => _initialized = true);
         if (widget.isActive && !_isManuallyPaused) {
           await controller.setVolume(_isMuted ? 0.0 : 1.0);
@@ -807,7 +829,7 @@ class _VideoPageState extends State<_VideoPage>
       videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
     );
     await controller.initialize();
-    await controller.setLooping(true);
+    await controller.setLooping(false);
     await controller.setVolume(_isMuted ? 0.0 : 1.0);
     return controller;
   }
@@ -834,15 +856,56 @@ class _VideoPageState extends State<_VideoPage>
       videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
     );
     await controller.initialize();
-    await controller.setLooping(true);
+    await controller.setLooping(false);
     await controller.setVolume(_isMuted ? 0.0 : 1.0);
     return controller;
+  }
+
+  Future<void> _initPhotoAudio(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) return;
+    try {
+      final ac = VideoPlayerController.networkUrl(
+        uri,
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
+      await ac.initialize();
+      await ac.setLooping(true);
+      await ac.setVolume(_isMuted ? 0.0 : 1.0);
+      if (!mounted) {
+        await ac.dispose();
+        return;
+      }
+      _photoAudioCtrl = ac;
+      if (widget.isActive) {
+        ac.play();
+      }
+    } catch (_) {}
+  }
+
+  void _attachEndWatcher(VideoPlayerController c) {
+    _endController.attach(
+      c,
+      isActive: () => mounted && widget.isActive,
+      isMuted: () => _isMuted,
+      isManuallyPaused: () => _isManuallyPaused,
+      onShowOutro: () {
+        if (mounted) setState(() => _showOutro = true);
+      },
+      onHideOutro: () {
+        if (mounted) setState(() => _showOutro = false);
+      },
+    );
   }
 
   void _toggleMute() {
     final nextMuted = !_isMuted;
     setState(() => _isMuted = nextMuted);
     _controller?.setVolume(nextMuted ? 0.0 : 1.0);
+    _photoAudioCtrl?.setVolume(nextMuted ? 0.0 : 1.0);
+    if (nextMuted) {
+      TelsoOutroTunePlayer.instance.stopOutro();
+    }
   }
 
   @override
@@ -851,10 +914,19 @@ class _VideoPageState extends State<_VideoPage>
     if (oldWidget.video.id != widget.video.id) {
       _likesCount = widget.video.likesCount;
       _isLiked = widget.video.liked;
+      _showOutro = false;
     } else if (oldWidget.video.likesCount != widget.video.likesCount ||
         oldWidget.video.liked != widget.video.liked) {
       _likesCount = widget.video.likesCount;
       _isLiked = widget.video.liked;
+    }
+    if (widget.video.mediaType == 'photo' && _photoAudioCtrl != null) {
+      if (widget.isActive) {
+        _photoAudioCtrl!.setVolume(_isMuted ? 0.0 : 1.0);
+        _photoAudioCtrl!.play();
+      } else {
+        _photoAudioCtrl!.pause();
+      }
     }
     final controller = _controller;
     if (!_initialized || controller == null) return;
@@ -866,6 +938,11 @@ class _VideoPageState extends State<_VideoPage>
       // Call view API only when the video first becomes visible (not on every rebuild).
       if (!oldWidget.isActive) _callViewApi();
     } else {
+      _endController.cancel(
+        onHideOutro: () {
+          if (mounted) setState(() => _showOutro = false);
+        },
+      );
       controller.setVolume(0.0);
       controller.pause();
       controller.seekTo(Duration.zero);
@@ -1021,6 +1098,8 @@ class _VideoPageState extends State<_VideoPage>
 
   @override
   void dispose() {
+    _endController.detach();
+    _photoAudioCtrl?.dispose();
     _controller?.dispose();
     final cachedFile = _cachedVideoFile;
     if (cachedFile != null) {
@@ -1044,12 +1123,52 @@ class _VideoPageState extends State<_VideoPage>
     setState(() {
       if (c.value.isPlaying) {
         c.pause();
+        _endController.cancel(
+          onHideOutro: () {
+            if (mounted) setState(() => _showOutro = false);
+          },
+        );
         _isManuallyPaused = true;
       } else {
-        c.play();
         _isManuallyPaused = false;
+        c.play();
       }
     });
+  }
+
+  Future<void> _openAudioDetail() async {
+    _endController.cancel(
+      onHideOutro: () {
+        if (mounted) setState(() => _showOutro = false);
+      },
+    );
+    _controller?.pause();
+    _photoAudioCtrl?.pause();
+
+    final aId = widget.video.audioSourceVideoId != null
+        ? widget.video.audioSourceVideoId.toString()
+        : (widget.video.audioId.isNotEmpty ? widget.video.audioId : widget.video.id.toString());
+
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AudioDetailScreen(
+          audioOrVideoId: aId,
+          initialTitle: widget.video.audioTitle,
+          initialArtist: widget.video.audioArtist.isNotEmpty
+              ? widget.video.audioArtist
+              : widget.video.username,
+          initialAudioUrl: widget.video.audioUrl.isNotEmpty
+              ? widget.video.audioUrl
+              : widget.video.videoPath,
+          initialCoverUrl: widget.video.photoUrl,
+        ),
+      ),
+    );
+
+    if (mounted && widget.isActive && !_isManuallyPaused) {
+      _controller?.play();
+      _photoAudioCtrl?.play();
+    }
   }
 
   Future<void> _onDoubleTapVideo() async {
@@ -1250,28 +1369,47 @@ class _VideoPageState extends State<_VideoPage>
                       ],
                     ),
                     const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.music_note,
-                          color: secondaryTextColor,
-                          size: 11,
-                        ),
-                        const SizedBox(width: 3),
-                        Expanded(
-                          child: Text(
-                            widget.video.audioTitle.isNotEmpty
-                                ? widget.video.audioTitle
-                                : 'Original audio • Telso World',
-                            style: TextStyle(
-                              color: secondaryTextColor,
-                              fontSize: 11,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                    GestureDetector(
+                      onTap: _openAudioDetail,
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.music_note,
+                            color: secondaryTextColor,
+                            size: 11,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              widget.video.audioTitle.isNotEmpty
+                                  ? widget.video.audioTitle
+                                  : 'Original audio • Telso World',
+                              style: TextStyle(
+                                color: secondaryTextColor,
+                                fontSize: 11,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF3897F0).withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              'Use Audio',
+                              style: TextStyle(
+                                color: Color(0xFF3897F0),
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
@@ -1401,38 +1539,62 @@ class _VideoPageState extends State<_VideoPage>
                   Positioned(
                     bottom: 12,
                     right: 12,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.65),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.white24, width: 0.8),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.music_note_rounded,
-                            color: Colors.white,
-                            size: 14,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            widget.video.audioTitle.isNotEmpty
-                                ? widget.video.audioTitle
-                                : 'Original audio',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
+                    child: GestureDetector(
+                      onTap: _openAudioDetail,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.65),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: Colors.white24, width: 0.8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.music_note_rounded,
+                              color: Color(0xFF00E5FF),
+                              size: 14,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 4),
+                            Text(
+                              widget.video.audioTitle.isNotEmpty
+                                  ? widget.video.audioTitle
+                                  : 'Original audio',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
+                  ),
+
+                // Telso World Branded Outro + Tune Overlay on Video End
+                if (_showOutro)
+                  Positioned.fill(
+                    child: TelsoVideoOutroOverlay(
+                      creatorHandle: widget.video.username.isNotEmpty
+                          ? widget.video.username
+                          : widget.video.name,
+                    ),
+                  ),
+
+                // Running Timer + Progress Bar at Bottom of Home Video
+                if (_initialized &&
+                    _controller != null &&
+                    widget.video.mediaType != 'photo')
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: TelsoVideoTimerBar(controller: _controller!),
                   ),
               ],
             ),
@@ -1764,6 +1926,7 @@ class _VideoPageState extends State<_VideoPage>
                 onLikeTap: () => _toggleLike(),
                 onCommentTap: _openCommentsSheet,
                 onMoreTap: _openPostOptions,
+                onAudioTap: _openAudioDetail,
               );
             }),
           ),
@@ -1773,10 +1936,23 @@ class _VideoPageState extends State<_VideoPage>
             left: 14,
             right: 88,
             bottom: 20,
-            child: _BottomInfo(video: widget.video),
+            child: _BottomInfo(
+              video: widget.video,
+              onAudioTap: _openAudioDetail,
+            ),
           ),
 
-          // ── Scrubbable progress bar at the very bottom ──
+          // ── Telso World Outro End-Card + Tune ──
+          if (_showOutro)
+            Positioned.fill(
+              child: TelsoVideoOutroOverlay(
+                creatorHandle: widget.video.username.isNotEmpty
+                    ? widget.video.username
+                    : widget.video.name,
+              ),
+            ),
+
+          // ── Live Running Timer + Scrubbable Progress Bar at Bottom ──
           if (_initialized &&
               _controller != null &&
               widget.video.mediaType != 'photo')
@@ -1784,16 +1960,7 @@ class _VideoPageState extends State<_VideoPage>
               left: 0,
               right: 0,
               bottom: 0,
-              child: VideoProgressIndicator(
-                _controller!,
-                allowScrubbing: true,
-                padding: EdgeInsets.zero,
-                colors: const VideoProgressColors(
-                  playedColor: Color(0xFFD70F64),
-                  bufferedColor: Colors.white24,
-                  backgroundColor: Colors.white10,
-                ),
-              ),
+              child: TelsoVideoTimerBar(controller: _controller!),
             ),
         ],
       ),
@@ -2077,6 +2244,7 @@ class _RightActions extends StatefulWidget {
   final VoidCallback onLikeTap;
   final VoidCallback onCommentTap;
   final VoidCallback? onMoreTap;
+  final VoidCallback? onAudioTap;
 
   const _RightActions({
     required this.isLiked,
@@ -2090,6 +2258,7 @@ class _RightActions extends StatefulWidget {
     required this.onLikeTap,
     required this.onCommentTap,
     this.onMoreTap,
+    this.onAudioTap,
   });
 
   @override
@@ -2219,8 +2388,11 @@ class _RightActionsState extends State<_RightActions>
           const SizedBox(height: 16),
         ],
 
-        // Spinning vinyl disc
-        _SpinningDisc(),
+        // Spinning vinyl disc (Tapping opens Use Audio)
+        GestureDetector(
+          onTap: widget.onAudioTap,
+          child: _SpinningDisc(),
+        ),
       ],
     );
   }
@@ -3441,7 +3613,8 @@ String _formatVideoTimestamp(String? isoString) {
 
 class _BottomInfo extends StatelessWidget {
   final VideoItem video;
-  const _BottomInfo({required this.video});
+  final VoidCallback? onAudioTap;
+  const _BottomInfo({required this.video, this.onAudioTap});
 
   @override
   Widget build(BuildContext context) {
@@ -3564,38 +3737,57 @@ class _BottomInfo extends StatelessWidget {
         ),
         const SizedBox(height: 8),
 
-        // Audio Marquee Bar
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: Colors.black.withOpacity(0.4),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white12),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.music_note_rounded,
-                color: Color(0xFF00E5FF),
-                size: 14,
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  video.audioTitle.isNotEmpty
-                      ? video.audioTitle
-                      : 'Original Audio • @$creatorName',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+        // Audio Marquee Bar (Tappable Instagram-style Use Audio)
+        GestureDetector(
+          onTap: onAudioTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.55),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white24),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.music_note_rounded,
+                  color: Color(0xFF00E5FF),
+                  size: 14,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    video.audioTitle.isNotEmpty
+                        ? video.audioTitle
+                        : 'Original Audio • @$creatorName',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF3897F0),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    'Use Audio',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],

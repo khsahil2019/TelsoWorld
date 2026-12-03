@@ -85,6 +85,8 @@ class ApiEndpoints {
   static const String normalVideoLike = '/reporter/normal-video/like';
   static const String adsVideoLike = '/reporter/adsvideo/like';
   static const String uploadVideo = '/reporter/upload-video';
+  static const String audiosList = '/reporter/audios';
+  static const String audioDetail = '/reporter/audio';
 
   // Comments
   static const String comments = '/comments';

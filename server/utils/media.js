@@ -139,11 +139,91 @@ async function generateVideoThumbnail(videoPath, thumbPath) {
   }
 }
 
+/**
+ * Extracts a clean AAC/MP4 audio track (.mp4) from a video file for reusable Instagram-style "Use Audio".
+ */
+async function extractAudioTrack(inputVideoPath, outputAudioPath) {
+  if (!inputVideoPath || !fs.existsSync(inputVideoPath)) {
+    return { success: false, reason: 'source_missing' };
+  }
+  try {
+    const info = await probeMediaStreams(inputVideoPath);
+    if (!info || !info.hasAudio) {
+      return { success: false, reason: 'no_audio_stream' };
+    }
+    const dir = path.dirname(outputAudioPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-i', inputVideoPath,
+      '-vn',
+      '-c:a', 'aac',
+      '-b:a', '128k',
+      '-ar', '44100',
+      '-f', 'mp4',
+      '-movflags', '+faststart',
+      outputAudioPath,
+    ], { timeout: 60000 });
+    const ok = fs.existsSync(outputAudioPath) && fs.statSync(outputAudioPath).size > 0;
+    return { success: ok };
+  } catch (err) {
+    console.warn('Audio extraction failed:', err.message);
+    return { success: false, reason: err.message };
+  }
+}
+
+/**
+ * Replaces the audio track of an uploaded video using another creator's reused audio/video file.
+ */
+async function mergeAudioIntoVideo(targetVideoPath, sourceMediaPath) {
+  if (!targetVideoPath || !fs.existsSync(targetVideoPath) || !sourceMediaPath || !fs.existsSync(sourceMediaPath)) {
+    return { merged: false, reason: 'missing_files' };
+  }
+
+  const srcInfo = await probeMediaStreams(sourceMediaPath);
+  if (!srcInfo || !srcInfo.hasAudio) {
+    return { merged: false, reason: 'source_has_no_audio' };
+  }
+
+  const tmpOut = `${targetVideoPath}.audmerged.mp4`;
+  try {
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-i', targetVideoPath,
+      '-stream_loop', '-1',
+      '-i', sourceMediaPath,
+      '-map', '0:v:0',
+      '-map', '1:a:0',
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-b:a', '128k',
+      '-ar', '44100',
+      '-shortest',
+      '-movflags', '+faststart',
+      tmpOut,
+    ], { timeout: 120000 });
+
+    if (fs.existsSync(tmpOut) && fs.statSync(tmpOut).size > 0) {
+      fs.renameSync(tmpOut, targetVideoPath);
+      return { merged: true };
+    }
+    return { merged: false, reason: 'empty_output' };
+  } catch (err) {
+    console.warn('mergeAudioIntoVideo failed:', err.message);
+    try { if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut); } catch (_) {}
+    return { merged: false, reason: err.message };
+  }
+}
+
 module.exports = {
   toRelativeMediaPath,
   normalizeMediaUrl,
   probeMediaStreams,
   ensureMp4PlayableWithSound,
   generateVideoThumbnail,
+  extractAudioTrack,
+  mergeAudioIntoVideo,
 };
 

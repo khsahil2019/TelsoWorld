@@ -9,6 +9,8 @@ const {
   toRelativeMediaPath,
   ensureMp4PlayableWithSound,
   generateVideoThumbnail,
+  extractAudioTrack,
+  mergeAudioIntoVideo,
 } = require('../utils/media');
 
 const router = express.Router();
@@ -50,6 +52,10 @@ function formatVideoResponse(req, v) {
     is_liked: Boolean(v.is_liked || v.liked),
     has_audio: v.has_audio !== false,
     audio_title: v.audio_title || '',
+    audio_artist: v.audio_artist || '',
+    audio_id: v.audio_id || (v.id ? `audio_${v.id}` : ''),
+    audio_url: v.audio_url ? normalizeMediaUrl(req, v.audio_url) : (v.media_type !== 'photo' && v.has_audio !== false ? videoUrl : ''),
+    audio_source_video_id: v.audio_source_video_id || null,
     media_type: v.media_type || 'video',
     photo_url: v.photo_url ? normalizeMediaUrl(req, v.photo_url) : (v.media_type === 'photo' ? videoUrl : resolvedThumb),
     status: v.status || 'Approved',
@@ -574,7 +580,48 @@ router.post(
       const category = req.body.category || 'General';
       const videoType = req.body.video_type || 'normal';
       const mediaType = req.body.media_type || 'video'; // 'video' | 'photo'
-      const hasAudio = req.body.has_audio !== 'false' && req.body.has_audio !== false;
+      let hasAudio = req.body.has_audio !== 'false' && req.body.has_audio !== false;
+      let resolvedAudioId = req.body.audio_id ? String(req.body.audio_id).trim() : '';
+      let resolvedAudioUrl = req.body.audio_url ? toRelativeMediaPath(req.body.audio_url) : '';
+      let resolvedAudioTitle = req.body.audio_title ? String(req.body.audio_title).trim() : '';
+      let resolvedAudioArtist = req.body.audio_artist ? String(req.body.audio_artist).trim() : '';
+      const rawSourceVideoId = req.body.audio_source_video_id ? parseInt(req.body.audio_source_video_id, 10) : null;
+      let resolvedSourceVideoId = (rawSourceVideoId && !isNaN(rawSourceVideoId)) ? rawSourceVideoId : null;
+      let sourceMediaDiskPath = null;
+
+      if (resolvedSourceVideoId) {
+        const srcVideo = await db.findVideoById(resolvedSourceVideoId);
+        if (srcVideo) {
+          resolvedSourceVideoId = srcVideo.audio_source_video_id || srcVideo.id;
+          const canonicalSrc = resolvedSourceVideoId !== srcVideo.id
+            ? ((await db.findVideoById(resolvedSourceVideoId)) || srcVideo)
+            : srcVideo;
+          if (!resolvedAudioId) resolvedAudioId = canonicalSrc.audio_id || `audio_${canonicalSrc.id}`;
+          if (!resolvedAudioTitle) resolvedAudioTitle = canonicalSrc.audio_title || `Original Audio - @${canonicalSrc.username}`;
+          if (!resolvedAudioArtist) resolvedAudioArtist = canonicalSrc.audio_artist || canonicalSrc.username || canonicalSrc.name;
+          if (!resolvedAudioUrl) resolvedAudioUrl = canonicalSrc.audio_url || '';
+
+          const candidateAudioRel = canonicalSrc.audio_url || `/uploads/audios/audio_${canonicalSrc.id}.mp4`;
+          const candidateAudioDisk = path.join(__dirname, '..', toRelativeMediaPath(candidateAudioRel).replace(/^\//, ''));
+          const candidateVideoDisk = path.join(__dirname, '..', toRelativeMediaPath(canonicalSrc.video_url || canonicalSrc.video_path).replace(/^\//, ''));
+          if (fs.existsSync(candidateAudioDisk)) {
+            sourceMediaDiskPath = candidateAudioDisk;
+            resolvedAudioUrl = toRelativeMediaPath(candidateAudioRel);
+          } else if (fs.existsSync(candidateVideoDisk)) {
+            const extractedName = `audio_${canonicalSrc.id}.mp4`;
+            const extractedDisk = path.join(__dirname, '..', 'uploads', 'audios', extractedName);
+            const extRes = await extractAudioTrack(candidateVideoDisk, extractedDisk);
+            if (extRes.success) {
+              sourceMediaDiskPath = extractedDisk;
+              resolvedAudioUrl = `/uploads/audios/${extractedName}`;
+              await db.updateVideo(canonicalSrc.id, { audio_url: resolvedAudioUrl });
+            } else {
+              sourceMediaDiskPath = candidateVideoDisk;
+            }
+          }
+          hasAudio = true;
+        }
+      }
 
       let videoUrl = req.body.video_url || req.body.url || '';
       let thumbUrl = req.body.thumbnail_url || '';
@@ -608,7 +655,24 @@ router.post(
               message: `Video file exceeds the maximum allowed size of ${maxMb}MB.`,
             });
           }
-          const mediaCheck = await ensureMp4PlayableWithSound(videoFile.path);
+
+          if (sourceMediaDiskPath) {
+            const mergeRes = await mergeAudioIntoVideo(videoFile.path, sourceMediaDiskPath);
+            if (!mergeRes.merged) {
+              await ensureMp4PlayableWithSound(videoFile.path);
+            }
+          } else {
+            await ensureMp4PlayableWithSound(videoFile.path);
+            // Extract reusable audio track from original upload
+            const audDir = path.join(__dirname, '..', 'uploads', 'audios');
+            const extractedName = `${path.parse(videoFile.filename).name}_audio.mp4`;
+            const extractedDisk = path.join(audDir, extractedName);
+            const extRes = await extractAudioTrack(videoFile.path, extractedDisk);
+            if (extRes.success) {
+              resolvedAudioUrl = `/uploads/audios/${extractedName}`;
+              hasAudio = true;
+            }
+          }
           videoUrl = `/uploads/videos/${videoFile.filename}`;
 
           if (!thumbFile) {
@@ -706,7 +770,11 @@ router.post(
         budget: parseFloat(req.body.budget) || 0.0,
         has_audio: hasAudio,
         status: initialStatus,
-        audio_title: hasAudio ? (req.body.audio_title || `Original Audio - ${user ? (user.name || user.username) : 'Telso Creator'}`) : 'No Audio',
+        audio_id: resolvedAudioId,
+        audio_url: resolvedAudioUrl,
+        audio_source_video_id: resolvedSourceVideoId,
+        audio_artist: resolvedAudioArtist || (user ? user.username : 'creator'),
+        audio_title: hasAudio ? (resolvedAudioTitle || `Original Audio - ${user ? (user.name || user.username) : 'Telso Creator'}`) : 'No Audio',
       });
 
       const responseVideo = formatVideoResponse(req, newVideo);
@@ -1149,6 +1217,81 @@ router.post('/report', authOptional, async (req, res) => {
   } catch (err) {
     console.error('Report content error:', err);
     return res.status(500).json({ status: false, message: 'Failed to submit report' });
+  }
+});
+
+/**
+ * 🎵 GET /api/reporter/audios
+ * Lists reusable original audio tracks for "Use Audio" picker
+ */
+router.get('/audios', authOptional, async (req, res) => {
+  try {
+    const list = await db.getTrendingAudios(30);
+    const tracks = list.map(v => ({
+      audio_id: v.audio_id || `audio_${v.id}`,
+      source_video_id: v.id,
+      audio_title: v.audio_title || `Original Audio - @${v.username}`,
+      audio_artist: v.audio_artist || v.username || v.name,
+      audio_url: normalizeMediaUrl(req, v.audio_url || v.video_url || v.video_path),
+      cover_image: normalizeMediaUrl(req, v.thumbnail_url || v.image || v.user_profile_image),
+      creator_username: v.username,
+    }));
+    return res.status(200).json({ status: true, data: tracks });
+  } catch (err) {
+    return res.status(500).json({ status: false, message: 'Failed to load audio tracks' });
+  }
+});
+
+/**
+ * 🎵 GET /api/reporter/audio/:id
+ * Returns Instagram-style Sound page metadata + all reels using this audio
+ */
+router.get('/audio/:id', authOptional, async (req, res) => {
+  try {
+    const currentUserId = req.user ? req.user.id : null;
+    const detail = await db.getAudioDetail(req.params.id, currentUserId);
+    if (!detail) {
+      return res.status(404).json({ status: false, message: 'Audio track not found' });
+    }
+
+    const src = detail.sourceVideo;
+    let audioRel = src.audio_url || '';
+    if (!audioRel) {
+      const videoRel = toRelativeMediaPath(src.video_url || src.video_path);
+      const videoDisk = path.join(__dirname, '..', videoRel.replace(/^\//, ''));
+      const extractedName = `audio_${src.id}.mp4`;
+      const extractedDisk = path.join(__dirname, '..', 'uploads', 'audios', extractedName);
+      if (fs.existsSync(extractedDisk)) {
+        audioRel = `/uploads/audios/${extractedName}`;
+      } else if (fs.existsSync(videoDisk)) {
+        const extRes = await extractAudioTrack(videoDisk, extractedDisk);
+        if (extRes.success) {
+          audioRel = `/uploads/audios/${extractedName}`;
+          await db.updateVideo(src.id, { audio_url: audioRel });
+        }
+      }
+    }
+
+    const formattedVideos = detail.videos.map(v => formatVideoResponse(req, v));
+    return res.status(200).json({
+      status: true,
+      audio: {
+        audio_id: detail.targetAudioId,
+        source_video_id: src.id,
+        audio_title: src.audio_title || `Original Audio - @${src.username}`,
+        audio_artist: src.audio_artist || src.username || src.name,
+        creator_name: src.user_name || src.name,
+        creator_username: src.user_handle || src.username,
+        cover_image: normalizeMediaUrl(req, src.thumbnail_url || src.image || src.user_profile_image),
+        creator_avatar: normalizeMediaUrl(req, src.user_profile_image || ''),
+        audio_url: normalizeMediaUrl(req, audioRel || src.video_url || src.video_path),
+        reels_count: formattedVideos.length,
+      },
+      videos: formattedVideos,
+    });
+  } catch (err) {
+    console.error('Get audio detail error:', err);
+    return res.status(500).json({ status: false, message: 'Failed to load audio page' });
   }
 });
 

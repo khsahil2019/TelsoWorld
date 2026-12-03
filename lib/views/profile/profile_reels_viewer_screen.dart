@@ -11,7 +11,9 @@ import 'package:telsoworld/core/constants/api_endpoints.dart';
 import 'package:telsoworld/core/constants/app_colors.dart';
 import 'package:telsoworld/core/services/session_token_store.dart';
 import 'package:telsoworld/core/services/storage_service.dart';
+import 'package:telsoworld/core/widgets/telso_video_player_overlays.dart';
 import 'package:telsoworld/core/widgets/ugc_moderation_sheet.dart';
+import 'package:telsoworld/views/audio/audio_detail_screen.dart';
 
 /// ---------------------------------------------------------------------------
 /// 🎬 ProfileReelsViewerScreen
@@ -120,6 +122,8 @@ class _ProfileReelPageItem extends StatefulWidget {
 class _ProfileReelPageItemState extends State<_ProfileReelPageItem>
     with SingleTickerProviderStateMixin {
   VideoPlayerController? _controller;
+  final TelsoVideoEndController _endController = TelsoVideoEndController();
+  bool _showOutro = false;
   bool _initialized = false;
   bool _hasError = false;
   bool _isManuallyPaused = false;
@@ -214,8 +218,20 @@ class _ProfileReelPageItemState extends State<_ProfileReelPageItem>
         videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
       );
       await _controller!.initialize();
-      _controller!.setLooping(true);
+      _controller!.setLooping(false);
       _controller!.setVolume(1.0);
+      _endController.attach(
+        _controller!,
+        isActive: () => mounted && widget.isActive,
+        isMuted: () => false,
+        isManuallyPaused: () => _isManuallyPaused,
+        onShowOutro: () {
+          if (mounted) setState(() => _showOutro = true);
+        },
+        onHideOutro: () {
+          if (mounted) setState(() => _showOutro = false);
+        },
+      );
 
       if (mounted) {
         setState(() {
@@ -251,6 +267,11 @@ class _ProfileReelPageItemState extends State<_ProfileReelPageItem>
         _recordView();
       }
     } else if (!widget.isActive && oldWidget.isActive) {
+      _endController.cancel(
+        onHideOutro: () {
+          if (mounted) setState(() => _showOutro = false);
+        },
+      );
       _controller!.setVolume(0.0);
       _controller!.pause();
       _controller!.seekTo(Duration.zero);
@@ -261,6 +282,7 @@ class _ProfileReelPageItemState extends State<_ProfileReelPageItem>
   @override
   void dispose() {
     _indicatorTimer?.cancel();
+    _endController.detach();
     _heartAnimCtrl.dispose();
     _controller?.pause();
     _controller?.dispose();
@@ -297,10 +319,15 @@ class _ProfileReelPageItemState extends State<_ProfileReelPageItem>
     setState(() {
       if (_controller!.value.isPlaying) {
         _controller!.pause();
+        _endController.cancel(
+          onHideOutro: () {
+            if (mounted) setState(() => _showOutro = false);
+          },
+        );
         _isManuallyPaused = true;
       } else {
-        _controller!.play();
         _isManuallyPaused = false;
+        _controller!.play();
       }
       _showPlayPauseIndicator = true;
     });
@@ -386,6 +413,46 @@ class _ProfileReelPageItemState extends State<_ProfileReelPageItem>
     final title = widget.video['title']?.toString() ?? 'Telso Reel';
     final url = _resolveVideoUrl();
     Share.share('Check out "$title" on Telso World! 🎵\n$url');
+  }
+
+  void _openAudioDetail() async {
+    final vId = widget.video['id']?.toString() ?? '';
+    final aId = widget.video['audio_id']?.toString().isNotEmpty == true
+        ? widget.video['audio_id'].toString()
+        : (vId.isNotEmpty ? vId : 'audio_1');
+    final aTitle = widget.video['audio_title']?.toString() ?? 'Original Audio';
+    final aArtist = widget.video['audio_artist']?.toString() ??
+        widget.video['username']?.toString() ??
+        'creator';
+    final aUrl = ApiEndpoints.mediaUrl(
+      (widget.video['audio_url'] ?? widget.video['video_url'] ?? widget.video['video_path'] ?? '').toString(),
+    );
+    final cover = ApiEndpoints.mediaUrl(
+      (widget.video['thumbnail_url'] ?? widget.video['image'] ?? '').toString(),
+    );
+
+    _endController.cancel(
+      onHideOutro: () {
+        if (mounted) setState(() => _showOutro = false);
+      },
+    );
+    _controller?.pause();
+
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AudioDetailScreen(
+          audioOrVideoId: vId.isNotEmpty ? vId : aId,
+          initialTitle: aTitle,
+          initialArtist: aArtist,
+          initialAudioUrl: aUrl,
+          initialCoverUrl: cover,
+        ),
+      ),
+    );
+
+    if (mounted && widget.isActive && !_isManuallyPaused && _controller != null) {
+      _controller!.play();
+    }
   }
 
   void _openComments() {
@@ -690,19 +757,22 @@ class _ProfileReelPageItemState extends State<_ProfileReelPageItem>
                 ),
                 const SizedBox(height: 20),
 
-                // 4. Audio Disc
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white38, width: 2),
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF8A2387), Color(0xFFE94057)],
+                // 4. Audio Disc ("Use Audio" Shortcut)
+                GestureDetector(
+                  onTap: _openAudioDetail,
+                  child: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white38, width: 2),
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF8A2387), Color(0xFFE94057)],
+                      ),
                     ),
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.music_note_rounded, color: Colors.white, size: 20),
+                    child: const Center(
+                      child: Icon(Icons.music_note_rounded, color: Colors.white, size: 20),
+                    ),
                   ),
                 ),
               ],
@@ -780,17 +850,40 @@ class _ProfileReelPageItemState extends State<_ProfileReelPageItem>
                 ],
                 const SizedBox(height: 10),
 
-                // Audio & Views Row
+                // Audio & Views Row (Tappable for Instagram "Use Audio")
                 Row(
                   children: [
-                    const Icon(Icons.music_note_rounded, color: Colors.white70, size: 14),
-                    const SizedBox(width: 4),
                     Expanded(
-                      child: Text(
-                        audioTitle,
-                        style: const TextStyle(color: Colors.white70, fontSize: 12),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      child: GestureDetector(
+                        onTap: _openAudioDetail,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: Colors.white24),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.music_note_rounded, color: Color(0xFF00E5FF), size: 14),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  audioTitle,
+                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              const Text(
+                                'Use Audio',
+                                style: TextStyle(color: Color(0xFF00E5FF), fontSize: 11, fontWeight: FontWeight.bold),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -818,6 +911,19 @@ class _ProfileReelPageItemState extends State<_ProfileReelPageItem>
               ],
             ),
           ),
+
+          if (_showOutro)
+            Positioned.fill(
+              child: TelsoVideoOutroOverlay(creatorHandle: creatorHandle),
+            ),
+
+          if (_initialized && _controller != null && !_isPhoto)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: TelsoVideoTimerBar(controller: _controller!),
+            ),
         ],
       ),
     );

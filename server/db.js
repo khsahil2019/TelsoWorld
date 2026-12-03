@@ -51,6 +51,9 @@ function mapVideo(row) {
     likes_count: realLikes,
     view_count: realViews,
     comments_count: realComments,
+    audio_id: row.audio_id || (row.id ? `audio_${row.id}` : ''),
+    audio_url: row.audio_url || '',
+    audio_source_video_id: row.audio_source_video_id || null,
     earned_like_users: Array.isArray(row.earned_like_users) ? row.earned_like_users : [],
     earned_comment_users: Array.isArray(row.earned_comment_users) ? row.earned_comment_users : [],
     created_at: toIso(row.created_at),
@@ -811,9 +814,10 @@ class PostgresDatabase {
       `INSERT INTO videos (
         user_id, name, username, title, subject, category,
         video_url, video_path, thumbnail_url, image, target_url, budget,
-        duration, audio_title, audio_artist, has_audio, video_type, status,
+        duration, audio_title, audio_artist, audio_id, audio_url, audio_source_video_id,
+        has_audio, video_type, media_type, photo_url, status,
         view_count, likes_count, shares_count, comments_count
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,0)
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,0)
       RETURNING *`,
       [
         videoData.user_id || 1,
@@ -831,21 +835,35 @@ class PostgresDatabase {
         videoData.duration || '',
         videoData.audio_title || '',
         videoData.audio_artist || '',
+        videoData.audio_id || '',
+        videoData.audio_url || '',
+        videoData.audio_source_video_id ? parseInt(videoData.audio_source_video_id, 10) : null,
         videoData.has_audio !== false,
         videoData.video_type || 'normal',
+        videoData.media_type || 'video',
+        videoData.photo_url || '',
         defaultStatus,
         parseInt(videoData.view_count || 0, 10),
         parseInt(videoData.likes_count || 0, 10),
         parseInt(videoData.shares_count || 0, 10),
       ]
     );
-    return mapVideo(rows[0]);
+    let created = rows[0];
+    if (created && !created.audio_id) {
+      const generatedAudioId = `audio_${created.id}`;
+      const { rows: updated } = await this.pool.query(
+        'UPDATE videos SET audio_id = $1 WHERE id = $2 RETURNING *',
+        [generatedAudioId, created.id]
+      );
+      if (updated[0]) created = updated[0];
+    }
+    return mapVideo(created);
   }
 
   async updateVideo(id, updates) {
     const numericId = parseInt(id, 10);
     if (isNaN(numericId)) return null;
-    const allowed = ['title', 'subject', 'category', 'video_url', 'video_path', 'thumbnail_url', 'image', 'video_type', 'status', 'has_audio', 'audio_title'];
+    const allowed = ['title', 'subject', 'category', 'video_url', 'video_path', 'thumbnail_url', 'image', 'video_type', 'status', 'has_audio', 'audio_title', 'audio_id', 'audio_url', 'audio_artist'];
     const sets = [];
     const vals = [];
     let idx = 1;
@@ -2158,6 +2176,81 @@ class PostgresDatabase {
       await this.pool.query("UPDATE videos SET status = 'Rejected' WHERE id = $1", [rows[0].video_id]);
     }
     return rows[0];
+  }
+
+  // --- Audio Reuse ("Use Audio" Instagram Style) ---
+  async getAudioDetail(audioOrVideoId, currentUserId = null) {
+    const raw = String(audioOrVideoId || '').trim();
+    const numericMatch = raw.match(/^(?:audio_)?(\d+)$/);
+    const numericId = numericMatch ? parseInt(numericMatch[1], 10) : null;
+    const cId = currentUserId ? parseInt(currentUserId, 10) : null;
+
+    let sourceVideo = null;
+    if (numericId) {
+      sourceVideo = await this.findVideoById(numericId, cId);
+    }
+    if (!sourceVideo && raw) {
+      const { rows } = await this.pool.query(
+        `SELECT v.*, u.profile_image AS user_profile_image, u.name AS user_name, u.username AS user_handle,
+                (SELECT COUNT(*)::int FROM comments c WHERE c.video_id = v.id) AS real_comments_count
+         FROM videos v
+         LEFT JOIN users u ON v.user_id = u.id
+         WHERE v.audio_id = $1
+         ORDER BY v.id ASC LIMIT 1`,
+        [raw]
+      );
+      if (rows[0]) sourceVideo = mapVideo(rows[0]);
+    }
+
+    if (!sourceVideo) return null;
+
+    const canonicalSourceId = sourceVideo.audio_source_video_id || sourceVideo.id;
+    const rootSource = canonicalSourceId !== sourceVideo.id
+      ? ((await this.findVideoById(canonicalSourceId, cId)) || sourceVideo)
+      : sourceVideo;
+    const targetAudioId = rootSource.audio_id || `audio_${rootSource.id}`;
+
+    const blockFilter = (cId && !isNaN(cId))
+      ? `AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.blocker_id = $4 AND b.blocked_id = v.user_id)`
+      : '';
+    const params = [targetAudioId, rootSource.id, rootSource.id];
+    if (cId && !isNaN(cId)) params.push(cId);
+
+    const { rows: usedRows } = await this.pool.query(
+      `SELECT v.*, u.profile_image AS user_profile_image, u.name AS user_name, u.username AS user_handle,
+              (SELECT COUNT(*)::int FROM comments c WHERE c.video_id = v.id) AS real_comments_count
+       FROM videos v
+       LEFT JOIN users u ON v.user_id = u.id
+       WHERE v.status = 'Approved'
+         AND (v.audio_id = $1 OR v.id = $2 OR v.audio_source_video_id = $3)
+         ${blockFilter}
+       ORDER BY v.id DESC`,
+      params
+    );
+
+    const videos = usedRows.map(row => {
+      const v = mapVideo(row);
+      const isLiked = cId ? v.liked_by.includes(cId) : false;
+      return { ...v, liked: isLiked, is_liked: isLiked };
+    });
+
+    return { sourceVideo: rootSource, targetAudioId, videos };
+  }
+
+  async getTrendingAudios(limit = 30) {
+    const { rows } = await this.pool.query(
+      `SELECT v.*, u.profile_image AS user_profile_image, u.name AS user_name, u.username AS user_handle
+       FROM videos v
+       LEFT JOIN users u ON v.user_id = u.id
+       WHERE v.status = 'Approved'
+         AND v.has_audio = TRUE
+         AND COALESCE(v.media_type, 'video') = 'video'
+         AND v.audio_source_video_id IS NULL
+       ORDER BY v.likes_count DESC, v.id DESC
+       LIMIT $1`,
+      [limit]
+    );
+    return rows.map(mapVideo);
   }
 
   // --- Conversations & Direct Messaging ---
