@@ -1103,5 +1103,54 @@ router.post('/messages/respond/:conversationId', authOptional, async (req, res) 
   });
 });
 
+/**
+ * 🚩 POST /api/reporter/report
+ * Submit UGC moderation report for a post, reel, story, or user
+ */
+router.post('/report', authOptional, async (req, res) => {
+  try {
+    const currentUserId = req.user ? req.user.id : (req.body.user_id ? parseInt(req.body.user_id, 10) : null);
+    const { video_id, reported_user_id, story_id, reason, details, content_type } = req.body;
+
+    if (!reason || !String(reason).trim()) {
+      return res.status(422).json({ status: false, message: 'Report reason is required' });
+    }
+
+    if (!video_id && !reported_user_id && !story_id) {
+      return res.status(422).json({
+        status: false,
+        message: 'video_id, story_id, or reported_user_id is required',
+      });
+    }
+
+    let resolvedTargetUserId = reported_user_id ? parseInt(reported_user_id, 10) : null;
+    if (!resolvedTargetUserId && video_id) {
+      const video = await db.findVideoById(video_id);
+      if (video && video.user_id) resolvedTargetUserId = video.user_id;
+    }
+
+    const report = await db.createReport({
+      reporterId: currentUserId,
+      videoId: video_id || null,
+      reportedUserId: resolvedTargetUserId,
+      storyId: story_id || null,
+      reason: String(reason).trim(),
+      details: details ? String(details).trim() : '',
+      contentType: content_type || (story_id ? 'story' : (video_id ? 'video' : 'user')),
+    });
+
+    console.log(`[MODERATION] 🚩 Content reported (ID #${report.id}): reason="${report.reason}", video_id=${video_id || '-'}, target_user=${resolvedTargetUserId || '-'}`);
+
+    return res.status(201).json({
+      status: true,
+      message: 'Thank you. Your report has been submitted and this content has been hidden from your feed.',
+      data: report,
+    });
+  } catch (err) {
+    console.error('Report content error:', err);
+    return res.status(500).json({ status: false, message: 'Failed to submit report' });
+  }
+});
+
 module.exports = router;
 

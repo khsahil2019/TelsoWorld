@@ -178,12 +178,27 @@ router.post('/register', async (req, res) => {
       });
     }
 
-    // 4. Mandatory Birthday Date 🎂
+    // 4. Mandatory Birthday Date 🎂 + Minimum Age 13+ check
     if (!dob || !dob.toString().trim()) {
       return res.status(422).json({
         status: false,
         message: 'Happy Birthday date 🎂 is required so we can celebrate your special day!',
       });
+    }
+    const birthDate = new Date(dob);
+    if (!isNaN(birthDate.getTime())) {
+      const today = new Date();
+      let age = today.getFullYear() - birthDate.getFullYear();
+      const monthDiff = today.getMonth() - birthDate.getMonth();
+      if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+        age--;
+      }
+      if (age < 13) {
+        return res.status(422).json({
+          status: false,
+          message: 'You must be at least 13 years old to create a Telso World account.',
+        });
+      }
     }
 
     // 5. Check if mobile already registered

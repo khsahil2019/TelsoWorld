@@ -6,6 +6,9 @@ import 'package:http/http.dart' as http;
 import 'package:logger/logger.dart';
 import 'package:telsoworld/core/constants/api_endpoints.dart';
 import 'package:telsoworld/core/services/session_token_store.dart';
+import 'package:telsoworld/core/services/storage_service.dart';
+import 'package:telsoworld/core/widgets/ugc_moderation_sheet.dart';
+import 'package:get/get.dart';
 import 'package:video_player/video_player.dart';
 
 String get _kApiHost => ApiEndpoints.host;
@@ -69,6 +72,7 @@ bool _toBool(dynamic value, {bool fallback = false}) {
 
 class AdVideoItem {
   final int id;
+  final int userId;
   final String name;
   final String videoUrl;
   final int likesCount;
@@ -77,6 +81,7 @@ class AdVideoItem {
 
   const AdVideoItem({
     required this.id,
+    this.userId = 0,
     required this.name,
     required this.videoUrl,
     required this.likesCount,
@@ -87,6 +92,7 @@ class AdVideoItem {
   factory AdVideoItem.fromJson(Map<String, dynamic> json) {
     return AdVideoItem(
       id: _toInt(json['video_id'] ?? json['id']),
+      userId: _toInt(json['user_id']),
       name: json['name']?.toString().trim().isNotEmpty == true
           ? json['name'].toString().trim()
           : 'Ads Video',
@@ -283,6 +289,22 @@ class _AdsVideoScreenState extends State<AdsVideoScreen> {
                 video: _videos[index],
                 isActive: index == _currentIndex,
                 onLikeSync: () => _fetchAdsVideos(isRefresh: true),
+                onRemoveVideo: (videoId) {
+                  setState(() {
+                    _videos.removeWhere((v) => v.id == videoId);
+                    if (_currentIndex >= _videos.length && _videos.isNotEmpty) {
+                      _currentIndex = _videos.length - 1;
+                    }
+                  });
+                },
+                onRemoveCreator: (creatorId) {
+                  setState(() {
+                    _videos.removeWhere((v) => v.userId == creatorId);
+                    if (_currentIndex >= _videos.length && _videos.isNotEmpty) {
+                      _currentIndex = _videos.length - 1;
+                    }
+                  });
+                },
               ),
             ),
           SafeArea(
@@ -348,11 +370,15 @@ class _AdsVideoPage extends StatefulWidget {
   final AdVideoItem video;
   final bool isActive;
   final Future<void> Function() onLikeSync;
+  final void Function(int videoId)? onRemoveVideo;
+  final void Function(int userId)? onRemoveCreator;
 
   const _AdsVideoPage({
     required this.video,
     required this.isActive,
     required this.onLikeSync,
+    this.onRemoveVideo,
+    this.onRemoveCreator,
   });
 
   @override
@@ -697,6 +723,26 @@ class _AdsVideoPageState extends State<_AdsVideoPage>
                 ),
                 const SizedBox(height: 18),
                 const _Metric(icon: Icons.reply_rounded, value: 0),
+                const SizedBox(height: 18),
+                GestureDetector(
+                  onTap: () {
+                    final storage = Get.isRegistered<StorageService>() ? Get.find<StorageService>() : null;
+                    final myId = storage?.getUserId() ?? 0;
+                    UgcModerationSheet.showPostOptions(
+                      context,
+                      contentId: widget.video.id,
+                      contentType: 'ad',
+                      creatorUserId: widget.video.userId,
+                      creatorName: widget.video.name,
+                      shareUrl: 'https://telsoworld.com/reel/${widget.video.id}',
+                      subject: widget.video.name,
+                      isSelf: myId > 0 && myId == widget.video.userId,
+                      onHideContent: () => widget.onRemoveVideo?.call(widget.video.id),
+                      onBlockUser: (uid) => widget.onRemoveCreator?.call(uid),
+                    );
+                  },
+                  child: const Icon(Icons.more_horiz_rounded, color: Colors.white, size: 28),
+                ),
               ],
             ),
           ),

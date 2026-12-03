@@ -18,6 +18,7 @@ import 'package:telsoworld/views/wallet/wallet_view.dart';
 import 'package:telsoworld/views/wallet/withdraw_view.dart';
 import 'package:telsoworld/views/referral/referral_view.dart';
 import 'package:telsoworld/core/services/theme_service.dart';
+import 'package:telsoworld/core/widgets/ugc_moderation_sheet.dart';
 import 'package:telsoworld/views/web_link/updated_web_link_view.dart';
 
 /// ---------------------------------------------------------------------------
@@ -1343,6 +1344,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       onTap: () => themeService?.toggleTheme(),
                     );
                   }),
+                  _buildDrawerTile(
+                    icon: Icons.verified_user_rounded,
+                    iconColor: const Color(0xFF3897F0),
+                    title: 'Safety & Community Guidelines',
+                    subtitle: '13+ age policy, Terms & Reporting',
+                    textColor: textColor,
+                    subTextColor: subTextColor,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      UgcModerationSheet.showSafetyPoliciesSheet(context);
+                    },
+                  ),
+                  _buildDrawerTile(
+                    icon: Icons.block_rounded,
+                    iconColor: const Color(0xFFFF5252),
+                    title: 'Blocked Accounts',
+                    subtitle: 'Manage blocked creators',
+                    textColor: textColor,
+                    subTextColor: subTextColor,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      UgcModerationSheet.showBlockedUsersSheet(context, onChanged: _loadProfileData);
+                    },
+                  ),
                 ],
               ),
             ),

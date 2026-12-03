@@ -719,6 +719,7 @@ class PostgresDatabase {
     const where = [];
     const vals = [];
     let idx = 1;
+    const cId = currentUserId ? parseInt(currentUserId, 10) : null;
 
     if (type && type !== 'all') {
       where.push(`v.video_type = $${idx++}`);
@@ -727,6 +728,14 @@ class PostgresDatabase {
     if (status && status !== 'all') {
       where.push(`v.status = $${idx++}`);
       vals.push(status);
+    }
+    if (cId && !isNaN(cId)) {
+      where.push(`NOT EXISTS (SELECT 1 FROM blocks b WHERE b.blocker_id = $${idx} AND b.blocked_id = v.user_id)`);
+      vals.push(cId);
+      idx++;
+      where.push(`NOT EXISTS (SELECT 1 FROM reports r WHERE r.reporter_id = $${idx} AND r.video_id = v.id)`);
+      vals.push(cId);
+      idx++;
     }
     if (search) {
       where.push(`(LOWER(v.title) LIKE $${idx} OR LOWER(v.subject) LIKE $${idx} OR LOWER(v.name) LIKE $${idx} OR LOWER(u.name) LIKE $${idx} OR LOWER(u.username) LIKE $${idx})`);
@@ -748,7 +757,6 @@ class PostgresDatabase {
       vals
     );
 
-    const cId = currentUserId ? parseInt(currentUserId, 10) : null;
     return rows.map((row) => {
       const v = mapVideo(row);
       const isLiked = cId ? v.liked_by.includes(cId) : false;
@@ -2004,13 +2012,21 @@ class PostgresDatabase {
 
   async getActiveStories(currentUserId = null) {
     const cId = currentUserId ? parseInt(currentUserId, 10) : null;
-    const { rows } = await this.pool.query(
-      `SELECT s.*, u.name AS u_name, u.username AS u_username, u.profile_image AS u_profile_image
-       FROM stories s
-       JOIN users u ON s.user_id = u.id
-       WHERE s.expires_at > NOW()
-       ORDER BY s.created_at ASC`
-    );
+    const query = (cId && !isNaN(cId))
+      ? `SELECT s.*, u.name AS u_name, u.username AS u_username, u.profile_image AS u_profile_image
+         FROM stories s
+         JOIN users u ON s.user_id = u.id
+         WHERE s.expires_at > NOW()
+           AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.blocker_id = $1 AND b.blocked_id = s.user_id)
+           AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.reporter_id = $1 AND r.story_id = s.id)
+         ORDER BY s.created_at ASC`
+      : `SELECT s.*, u.name AS u_name, u.username AS u_username, u.profile_image AS u_profile_image
+         FROM stories s
+         JOIN users u ON s.user_id = u.id
+         WHERE s.expires_at > NOW()
+         ORDER BY s.created_at ASC`;
+    const params = (cId && !isNaN(cId)) ? [cId] : [];
+    const { rows } = await this.pool.query(query, params);
 
     const userMap = new Map();
     for (const row of rows) {
@@ -2083,6 +2099,65 @@ class PostgresDatabase {
       [uid]
     );
     return rows;
+  }
+
+  // --- Content Moderation & UGC Reporting ---
+  async createReport({ reporterId = null, videoId = null, reportedUserId = null, storyId = null, reason, details = '', contentType = 'video' }) {
+    const rId = reporterId ? parseInt(reporterId, 10) : null;
+    const vId = videoId ? parseInt(videoId, 10) : null;
+    const ruId = reportedUserId ? parseInt(reportedUserId, 10) : null;
+    const sId = storyId ? parseInt(storyId, 10) : null;
+
+    const { rows } = await this.pool.query(
+      `INSERT INTO reports (reporter_id, video_id, reported_user_id, story_id, reason, details, content_type, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'open')
+       RETURNING *`,
+      [
+        rId && !isNaN(rId) ? rId : null,
+        vId && !isNaN(vId) ? vId : null,
+        ruId && !isNaN(ruId) ? ruId : null,
+        sId && !isNaN(sId) ? sId : null,
+        reason || 'Inappropriate Content',
+        details || '',
+        contentType || 'video',
+      ]
+    );
+    return rows[0];
+  }
+
+  async getReports(status = null) {
+    const where = status && status !== 'all' ? 'WHERE r.status = $1' : '';
+    const params = status && status !== 'all' ? [status] : [];
+    const { rows } = await this.pool.query(
+      `SELECT r.*,
+              rep.username AS reporter_username,
+              tar.username AS reported_username,
+              v.title AS video_title,
+              v.subject AS video_subject,
+              v.status AS video_status
+       FROM reports r
+       LEFT JOIN users rep ON r.reporter_id = rep.id
+       LEFT JOIN users tar ON r.reported_user_id = tar.id
+       LEFT JOIN videos v ON r.video_id = v.id
+       ${where}
+       ORDER BY r.id DESC`,
+      params
+    );
+    return rows;
+  }
+
+  async updateReportStatus(reportId, status, removeContent = false) {
+    const idNum = parseInt(reportId, 10);
+    if (isNaN(idNum)) return null;
+    const { rows } = await this.pool.query(
+      `UPDATE reports SET status = $1 WHERE id = $2 RETURNING *`,
+      [status, idNum]
+    );
+    if (!rows[0]) return null;
+    if (removeContent && rows[0].video_id) {
+      await this.pool.query("UPDATE videos SET status = 'Rejected' WHERE id = $1", [rows[0].video_id]);
+    }
+    return rows[0];
   }
 
   // --- Conversations & Direct Messaging ---

@@ -100,9 +100,10 @@ class ApiEndpoints {
   static const String messagesChat = '/reporter/messages/chat';
   static const String respondRequest = '/reporter/messages/respond';
 
-  // Block
+  // Block & Moderation Reports
   static const String blockUser = '/reporter/block';
   static const String blockedList = '/reporter/blocked';
+  static const String reportContent = '/reporter/report';
 
   // Wallet & Referral
   static const String wallet = '/reporter/wallet';

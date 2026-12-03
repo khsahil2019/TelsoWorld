@@ -17,6 +17,7 @@ import 'package:telsoworld/views/notifications/notifications_view.dart';
 import 'package:telsoworld/views/upload/reel_upload_view.dart';
 import 'package:telsoworld/core/services/session_token_store.dart';
 import 'package:telsoworld/core/services/storage_service.dart';
+import 'package:telsoworld/core/widgets/ugc_moderation_sheet.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
@@ -354,6 +355,26 @@ class _FeedScreenState extends State<FeedScreen>
     ).push(MaterialPageRoute<void>(builder: (_) => const AdsVideoScreen()));
   }
 
+  void _removeVideo(int videoId) {
+    if (!mounted) return;
+    setState(() {
+      _videos.removeWhere((v) => v.id == videoId);
+      if (_currentPage >= _videos.length && _videos.isNotEmpty) {
+        _currentPage = _videos.length - 1;
+      }
+    });
+  }
+
+  void _removeCreator(int userId) {
+    if (!mounted) return;
+    setState(() {
+      _videos.removeWhere((v) => v.userId == userId);
+      if (_currentPage >= _videos.length && _videos.isNotEmpty) {
+        _currentPage = _videos.length - 1;
+      }
+    });
+  }
+
   // ── API call ──────────────────────────────────────────────
   /// [isRefresh]: keep the feed visible, reload data, then jump back to the
   /// same video index (clamped if the list shrinks).
@@ -492,6 +513,8 @@ class _FeedScreenState extends State<FeedScreen>
                     isActive: i == _currentPage && _playbackActive,
                     isReelsOnly: true,
                     onLikeSync: () => _fetchDashboard(isRefresh: true),
+                    onRemoveVideo: _removeVideo,
+                    onRemoveCreator: _removeCreator,
                   ),
                 ),
               ),
@@ -553,6 +576,8 @@ class _FeedScreenState extends State<FeedScreen>
                           isActive: i == _currentPage && _playbackActive,
                           isReelsOnly: false,
                           onLikeSync: () => _fetchDashboard(isRefresh: true),
+                          onRemoveVideo: _removeVideo,
+                          onRemoveCreator: _removeCreator,
                         ),
                       ),
                     ),
@@ -649,12 +674,16 @@ class _VideoPage extends StatefulWidget {
   final bool isActive;
   final bool isReelsOnly;
   final Future<void> Function() onLikeSync;
+  final void Function(int videoId)? onRemoveVideo;
+  final void Function(int userId)? onRemoveCreator;
 
   const _VideoPage({
     required this.video,
     required this.isActive,
     this.isReelsOnly = false,
     required this.onLikeSync,
+    this.onRemoveVideo,
+    this.onRemoveCreator,
   });
 
   @override
@@ -1092,8 +1121,31 @@ class _VideoPageState extends State<_VideoPage>
     return _buildReelsImmersivePage();
   }
 
+  void _openPostOptions() {
+    UgcModerationSheet.showPostOptions(
+      context,
+      contentId: widget.video.id,
+      contentType: widget.video.mediaType == 'photo' ? 'photo' : 'video',
+      creatorUserId: widget.video.userId,
+      creatorName: widget.video.username.isNotEmpty
+          ? widget.video.username
+          : widget.video.name,
+      shareUrl: 'https://telsoworld.com/reel/${widget.video.id}',
+      subject: widget.video.subject,
+      isSelf: _isSelfVideo,
+      onHideContent: () => widget.onRemoveVideo?.call(widget.video.id),
+      onBlockUser: (blockedUserId) => widget.onRemoveCreator?.call(blockedUserId),
+    );
+  }
+
   /// 📱 Instagram Home Feed Card (Starts below stories, full width, sleek header & footer)
   Widget _buildInstagramHomeCard() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryTextColor = isDark ? Colors.white : const Color(0xFF121212);
+    final secondaryTextColor = isDark ? Colors.white60 : const Color(0xFF737373);
+    final subtleTextColor = isDark ? Colors.white38 : const Color(0xFF8E8E8E);
+    final avatarBg = isDark ? const Color(0xFF23232E) : const Color(0xFFEFEFEF);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1113,7 +1165,7 @@ class _VideoPageState extends State<_VideoPage>
 
                 return CircleAvatar(
                   radius: 17,
-                  backgroundColor: const Color(0xFF23232E),
+                  backgroundColor: avatarBg,
                   backgroundImage: effectiveAvatar.isNotEmpty
                       ? NetworkImage(effectiveAvatar)
                       : null,
@@ -1123,8 +1175,8 @@ class _VideoPageState extends State<_VideoPage>
                                   ? widget.video.username
                                   : widget.video.name)[0]
                               .toUpperCase(),
-                          style: const TextStyle(
-                            color: Colors.white,
+                          style: TextStyle(
+                            color: primaryTextColor,
                             fontWeight: FontWeight.bold,
                             fontSize: 13,
                           ),
@@ -1145,8 +1197,8 @@ class _VideoPageState extends State<_VideoPage>
                             widget.video.username.isNotEmpty
                                 ? widget.video.username
                                 : widget.video.name,
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: primaryTextColor,
                               fontWeight: FontWeight.bold,
                               fontSize: 13,
                             ),
@@ -1163,8 +1215,8 @@ class _VideoPageState extends State<_VideoPage>
                           const SizedBox(width: 6),
                           Text(
                             '• ${_formatTimestamp(widget.video.createdAt)}',
-                            style: const TextStyle(
-                              color: Colors.white54,
+                            style: TextStyle(
+                              color: secondaryTextColor,
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
                             ),
@@ -1200,9 +1252,9 @@ class _VideoPageState extends State<_VideoPage>
                     const SizedBox(height: 2),
                     Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.music_note,
-                          color: Colors.white60,
+                          color: secondaryTextColor,
                           size: 11,
                         ),
                         const SizedBox(width: 3),
@@ -1211,8 +1263,8 @@ class _VideoPageState extends State<_VideoPage>
                             widget.video.audioTitle.isNotEmpty
                                 ? widget.video.audioTitle
                                 : 'Original audio • Telso World',
-                            style: const TextStyle(
-                              color: Colors.white60,
+                            style: TextStyle(
+                              color: secondaryTextColor,
                               fontSize: 11,
                             ),
                             maxLines: 1,
@@ -1225,71 +1277,12 @@ class _VideoPageState extends State<_VideoPage>
                 ),
               ),
               IconButton(
-                icon: const Icon(
+                icon: Icon(
                   Icons.more_vert,
-                  color: Colors.white70,
+                  color: secondaryTextColor,
                   size: 20,
                 ),
-                onPressed: () {
-                  Get.bottomSheet(
-                    Container(
-                      padding: const EdgeInsets.symmetric(vertical: 20),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF161622),
-                        borderRadius: BorderRadius.vertical(
-                          top: Radius.circular(20),
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ListTile(
-                            leading: const Icon(
-                              Icons.share,
-                              color: Colors.white,
-                            ),
-                            title: const Text(
-                              'Share',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                            onTap: () {
-                              Get.back();
-                              Share.share(
-                                'Watch this on Telso World! 🔥 https://telsoworld.com/reel/${widget.video.id}',
-                                subject: widget.video.subject,
-                              );
-                            },
-                          ),
-                          ListTile(
-                            leading: const Icon(
-                              Icons.link,
-                              color: Colors.white,
-                            ),
-                            title: const Text(
-                              'Copy link',
-                              style: TextStyle(color: Colors.white),
-                            ),
-                            onTap: () {
-                              Get.back();
-                              Clipboard.setData(
-                                ClipboardData(
-                                  text:
-                                      'https://telsoworld.com/reel/${widget.video.id}',
-                                ),
-                              );
-                              Get.snackbar(
-                                'Link Copied',
-                                'Reel link copied to clipboard!',
-                                backgroundColor: const Color(0xFF1E1E24),
-                                colorText: Colors.white,
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
+                onPressed: _openPostOptions,
               ),
             ],
           ),
@@ -1461,16 +1454,16 @@ class _VideoPageState extends State<_VideoPage>
                       _isLiked
                           ? Icons.favorite_rounded
                           : Icons.favorite_border_rounded,
-                      color: _isLiked ? const Color(0xFFFF2A6D) : Colors.white,
+                      color: _isLiked ? const Color(0xFFFF2A6D) : primaryTextColor,
                       size: 26,
                     ),
                   ),
                   const SizedBox(width: 16),
                   GestureDetector(
                     onTap: _openCommentsSheet,
-                    child: const Icon(
+                    child: Icon(
                       Icons.chat_bubble_outline_rounded,
-                      color: Colors.white,
+                      color: primaryTextColor,
                       size: 24,
                     ),
                   ),
@@ -1482,9 +1475,9 @@ class _VideoPageState extends State<_VideoPage>
                         subject: widget.video.subject,
                       );
                     },
-                    child: const Icon(
+                    child: Icon(
                       Icons.near_me_outlined,
-                      color: Colors.white,
+                      color: primaryTextColor,
                       size: 24,
                     ),
                   ),
@@ -1493,16 +1486,16 @@ class _VideoPageState extends State<_VideoPage>
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.visibility_outlined,
-                          color: Colors.white54,
+                          color: secondaryTextColor,
                           size: 18,
                         ),
                         const SizedBox(width: 4),
                         Text(
                           _fmt(_viewCount),
-                          style: const TextStyle(
-                            color: Colors.white54,
+                          style: TextStyle(
+                            color: secondaryTextColor,
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                           ),
@@ -1516,23 +1509,23 @@ class _VideoPageState extends State<_VideoPage>
                       onTap: _toggleMute,
                       child: Container(
                         padding: const EdgeInsets.all(5),
-                        decoration: const BoxDecoration(
-                          color: Colors.white12,
+                        decoration: BoxDecoration(
+                          color: isDark ? Colors.white12 : Colors.black12,
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
                           _isMuted
                               ? Icons.volume_off_rounded
                               : Icons.volume_up_rounded,
-                          color: Colors.white,
+                          color: primaryTextColor,
                           size: 16,
                         ),
                       ),
                     ),
                   const SizedBox(width: 12),
-                  const Icon(
+                  Icon(
                     Icons.bookmark_border_rounded,
-                    color: Colors.white,
+                    color: primaryTextColor,
                     size: 25,
                   ),
                 ],
@@ -1541,8 +1534,8 @@ class _VideoPageState extends State<_VideoPage>
               // Real Likes Count
               Text(
                 '$_likesCount ${_likesCount == 1 ? "like" : "likes"}',
-                style: const TextStyle(
-                  color: Colors.white,
+                style: TextStyle(
+                  color: primaryTextColor,
                   fontWeight: FontWeight.bold,
                   fontSize: 13,
                 ),
@@ -1553,7 +1546,7 @@ class _VideoPageState extends State<_VideoPage>
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 text: TextSpan(
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: TextStyle(color: primaryTextColor, fontSize: 13),
                   children: [
                     TextSpan(
                       text:
@@ -1571,7 +1564,7 @@ class _VideoPageState extends State<_VideoPage>
                   _commentsCount > 0
                       ? 'View all $_commentsCount comments'
                       : 'View comments',
-                  style: const TextStyle(color: Colors.white38, fontSize: 12),
+                  style: TextStyle(color: subtleTextColor, fontSize: 12),
                 ),
               ),
               const SizedBox(height: 4),
@@ -1770,6 +1763,7 @@ class _VideoPageState extends State<_VideoPage>
                 showFollowButton: !_isSelfVideo,
                 onLikeTap: () => _toggleLike(),
                 onCommentTap: _openCommentsSheet,
+                onMoreTap: _openPostOptions,
               );
             }),
           ),
@@ -2082,6 +2076,7 @@ class _RightActions extends StatefulWidget {
   final bool showFollowButton;
   final VoidCallback onLikeTap;
   final VoidCallback onCommentTap;
+  final VoidCallback? onMoreTap;
 
   const _RightActions({
     required this.isLiked,
@@ -2094,6 +2089,7 @@ class _RightActions extends StatefulWidget {
     this.showFollowButton = true,
     required this.onLikeTap,
     required this.onCommentTap,
+    this.onMoreTap,
   });
 
   @override
@@ -2208,7 +2204,20 @@ class _RightActionsState extends State<_RightActions>
             label: widget.sharesCount > 0 ? _fmt(widget.sharesCount) : 'Share',
           ),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 14),
+
+        if (widget.onMoreTap != null) ...[
+          GestureDetector(
+            onTap: widget.onMoreTap,
+            child: const Icon(
+              Icons.more_horiz_rounded,
+              color: Colors.white,
+              size: 28,
+              shadows: [Shadow(blurRadius: 6, color: Colors.black54)],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
 
         // Spinning vinyl disc
         _SpinningDisc(),

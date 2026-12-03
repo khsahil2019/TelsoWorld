@@ -206,6 +206,22 @@ CREATE TABLE IF NOT EXISTS blocks (
   PRIMARY KEY (blocker_id, blocked_id)
 );
 
+CREATE TABLE IF NOT EXISTS reports (
+  id SERIAL PRIMARY KEY,
+  reporter_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  video_id INTEGER REFERENCES videos(id) ON DELETE CASCADE,
+  reported_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  story_id INTEGER REFERENCES stories(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL,
+  details TEXT DEFAULT '',
+  content_type TEXT NOT NULL DEFAULT 'video',
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status);
+CREATE INDEX IF NOT EXISTS idx_reports_reporter ON reports(reporter_id);
+
 ALTER TABLE videos ADD COLUMN IF NOT EXISTS media_type TEXT NOT NULL DEFAULT 'video';
 ALTER TABLE videos ADD COLUMN IF NOT EXISTS photo_url TEXT DEFAULT '';
 ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_method TEXT DEFAULT 'upi';

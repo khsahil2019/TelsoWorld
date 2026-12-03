@@ -62,6 +62,10 @@ app.get(['/delete-account', '/account-deletion'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'web', 'delete-account.html'));
 });
 
+app.get(['/terms', '/terms-and-conditions', '/community-guidelines', '/guidelines'], (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'web', 'terms.html'));
+});
+
 // API Routes
 app.use('/api/reporter', authRoutes);
 app.use('/api/reporter', reporterRoutes);

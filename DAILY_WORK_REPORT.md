@@ -4,7 +4,7 @@
 **Live Production API:** [https://telsoworld.com](https://telsoworld.com)  
 **Production Server:** VPS `66.116.246.135` (`/var/www/telsoworld/app`) — Node.js & PostgreSQL  
 **Current Mobile Build:** Release App Bundle `.aab` (Google Play Store)  
-**Latest Version Code:** **`2015`** (`v1.0.0+2015`)  
+**Latest Version Code:** **`2016`** (`v1.0.2+2016`)  
 **Maintained By:** Development Team  
 
 ---
@@ -17,6 +17,29 @@
 ---
 
 ## 🗓️ Real-Time Daily Activity Logs (Chronological Order)
+
+---
+
+### 📅 03 December 2026 (Thursday)
+- **Status:** ✅ Completed & Deployed  
+- **Time Logged:** 07:52 PM IST  
+- **Latest Build:** `app-release.aab` (**`versionCode: 2016`**, Size: 82 MB)  
+- **Hours Invested:** 4.0 hrs
+
+#### 🔹 Google Play Content Ratings Policy & UGC Safety Overhaul
+- **Problem / Requirement:** Google Play rejected release (`Version code 2010`, `IN_APP_EXPERIENCE-5517.png`) citing *Violation of Content Ratings policy — The content rating may be inaccurate*, highlighting unfiltered User-Generated Content (social posts, death/funeral scene, devotional posts, viral reels) vs in-app rating & UGC moderation gaps.
+- **What Was Built / Fixed:**
+  - **Unified In-App Report & Block Controls (`ugc_moderation_sheet.dart`)**: Added **Report Content** (with categorized reasons: *Sensitive/Graphic*, *Mature 18+*, *Child Safety/CSAE*, *Harassment/Hate*, *Spam*) and **Block Creator** controls directly in Home Feed (`⋮`), Fullscreen Reels (`⋮`), Profile Reels Viewer (`⋮`), Story Viewer (`⋮`), and Ads Reels (`⋮`).
+  - **Backend `reports` Table & Feed Filtering (`server/schema.sql`, `server/db.js`, `server/routes/reporter.js`, `server/routes/admin.js`)**:
+    - Built `POST /api/reporter/report` endpoint to persist reports and immediately hide reported posts from the user's feed.
+    - Updated `db.getVideos()` and `db.getActiveStories()` to automatically exclude all reels, posts, and stories from blocked creators (`blocks` table) and reported items.
+    - Added admin moderation routes (`GET /api/admin/reports`, `PUT /api/admin/reports/:id`).
+  - **13+ Minimum Age Enforcement (`registration_view.dart`, `server/routes/auth.js`)**: Restricted signup DOB picker and backend validation strictly to users aged **13+**, and added interactive Terms, Community Guidelines, Privacy & Safety Policy viewer sheet.
+  - **Blocked Accounts & Safety Center (`profile_view.dart`)**: Added drawer access to Safety & Community Guidelines and Blocked Accounts management.
+  - **Home Feed Light/Dark Theme Contrast Fix (`feed_view.dart`)**: Synchronized post headers, icons, and captions for Instagram Light Mode & Dark Mode.
+  - **Terms & Community Guidelines Portal (`server/public/web/terms.html`, `server/server.js`)**: Published `/terms` and `/community-guidelines` on `https://telsoworld.com`.
+- **Files Modified**: `lib/core/widgets/ugc_moderation_sheet.dart`, `lib/core/constants/api_endpoints.dart`, `lib/views/feed/feed_view.dart`, `lib/views/auth/registration_view.dart`, `lib/views/profile/profile_view.dart`, `lib/views/profile/profile_reels_viewer_screen.dart`, `lib/views/story/story_viewer_screen.dart`, `lib/views/ads/ads_view.dart`, `server/schema.sql`, `server/db.js`, `server/routes/reporter.js`, `server/routes/auth.js`, `server/routes/admin.js`, `server/server.js`, `server/public/web/terms.html`.
+- **Deployment / Build Artifacts**: Deployed to VPS `66.116.246.135` (`pm2 reload telsoworld`), built signed `app-release.aab` (`versionCode: 2016`, 82 MB).
 
 ---
 

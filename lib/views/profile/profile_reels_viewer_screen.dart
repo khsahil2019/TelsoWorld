@@ -11,6 +11,7 @@ import 'package:telsoworld/core/constants/api_endpoints.dart';
 import 'package:telsoworld/core/constants/app_colors.dart';
 import 'package:telsoworld/core/services/session_token_store.dart';
 import 'package:telsoworld/core/services/storage_service.dart';
+import 'package:telsoworld/core/widgets/ugc_moderation_sheet.dart';
 
 /// ---------------------------------------------------------------------------
 /// 🎬 ProfileReelsViewerScreen
@@ -540,6 +541,30 @@ class _ProfileReelPageItemState extends State<_ProfileReelPageItem>
                         fontWeight: FontWeight.bold,
                         letterSpacing: 0.5,
                       ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.more_vert, color: Colors.white, size: 22),
+                      onPressed: () {
+                        final id = int.tryParse(widget.video['id']?.toString() ?? '') ?? 0;
+                        final uid = int.tryParse(widget.video['user_id']?.toString() ?? '') ?? 0;
+                        final handle = widget.video['username']?.toString() ?? 'creator';
+                        final subject = widget.video['subject']?.toString() ?? widget.video['title']?.toString() ?? 'Telso Reel';
+                        final storage = Get.isRegistered<StorageService>() ? Get.find<StorageService>() : null;
+                        final myId = storage?.getUserId() ?? 0;
+                        UgcModerationSheet.showPostOptions(
+                          context,
+                          contentId: id,
+                          contentType: 'video',
+                          creatorUserId: uid,
+                          creatorName: handle,
+                          shareUrl: 'https://telsoworld.com/reel/$id',
+                          subject: subject,
+                          isSelf: myId > 0 && myId == uid,
+                          onHideContent: widget.onBack,
+                          onBlockUser: (_) => widget.onBack(),
+                        );
+                      },
                     ),
                   ],
                 ),

@@ -9,6 +9,7 @@ import 'package:telsoworld/core/constants/api_endpoints.dart';
 import 'package:telsoworld/core/constants/app_colors.dart';
 import 'package:telsoworld/core/routes/app_routes.dart';
 import 'package:telsoworld/core/services/session_token_store.dart';
+import 'package:telsoworld/core/widgets/ugc_moderation_sheet.dart';
 
 /// ---------------------------------------------------------------------------
 /// 📝 MusicianRegistrationScreen (Step-by-Step Guided Creator Registration)
@@ -375,8 +376,8 @@ class _MusicianRegistrationScreenState
       context: context,
       initialDate: initialDate,
       firstDate: DateTime(1950),
-      lastDate: DateTime(now.year - 10, now.month, now.day),
-      helpText: 'SELECT YOUR HAPPY BIRTHDAY 🎂',
+      lastDate: DateTime(now.year - 13, now.month, now.day),
+      helpText: 'SELECT YOUR HAPPY BIRTHDAY (13+) 🎂',
       confirmText: 'SET BIRTHDAY',
       cancelText: 'CANCEL',
       builder: (context, child) {
@@ -418,6 +419,21 @@ class _MusicianRegistrationScreenState
       _showSnackbar(
         'Birthday Mandatory 🎂',
         'Happy Birthday Date is required so we can celebrate your special day!',
+        isError: true,
+      );
+      return;
+    }
+
+    final now = DateTime.now();
+    int age = now.year - _dob!.year;
+    if (now.month < _dob!.month ||
+        (now.month == _dob!.month && now.day < _dob!.day)) {
+      age--;
+    }
+    if (age < 13) {
+      _showSnackbar(
+        'Minimum Age 13+ Required',
+        'Telso World is intended strictly for users aged 13 years and older.',
         isError: true,
       );
       return;
@@ -1671,12 +1687,29 @@ class _MusicianRegistrationScreenState
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: GestureDetector(
-                  onTap: () => setState(() => _agreeTerms = !_agreeTerms),
-                  child: const Text(
-                    'I agree to the Terms & Privacy Policy',
-                    style: TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    GestureDetector(
+                      onTap: () => setState(() => _agreeTerms = !_agreeTerms),
+                      child: const Text(
+                        'I confirm I am 13+ and agree to the ',
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () => UgcModerationSheet.showSafetyPoliciesSheet(context),
+                      child: const Text(
+                        'Terms, Community Guidelines & Privacy Policy',
+                        style: TextStyle(
+                          color: AppColors.primaryPink,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],

@@ -665,4 +665,39 @@ router.post('/send-birthday-wish', adminRequired, async (req, res) => {
   });
 });
 
+/**
+ * 🚩 GET /api/admin/reports
+ * View submitted user-generated content moderation reports
+ */
+router.get('/reports', adminRequired, async (req, res) => {
+  const reports = await db.getReports(req.query.status || null);
+  return res.status(200).json({
+    status: true,
+    count: reports.length,
+    data: reports,
+  });
+});
+
+/**
+ * 🛡️ PUT /api/admin/reports/:id
+ * Resolve/dismiss a UGC report and optionally remove the flagged video/post
+ */
+router.put('/reports/:id', adminRequired, async (req, res) => {
+  const { status, remove_content } = req.body;
+  const resolvedStatus = status || 'reviewed';
+  const updated = await db.updateReportStatus(
+    req.params.id,
+    resolvedStatus,
+    remove_content === true || resolvedStatus === 'removed'
+  );
+  if (!updated) {
+    return res.status(404).json({ status: false, message: 'Report not found' });
+  }
+  return res.status(200).json({
+    status: true,
+    message: `Report #${req.params.id} updated to "${resolvedStatus}"`,
+    data: updated,
+  });
+});
+
 module.exports = router;

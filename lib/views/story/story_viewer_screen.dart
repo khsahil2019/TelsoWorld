@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 import 'package:telsoworld/core/constants/api_endpoints.dart';
 import 'package:telsoworld/core/services/session_token_store.dart';
+import 'package:telsoworld/core/services/storage_service.dart';
+import 'package:telsoworld/core/widgets/ugc_moderation_sheet.dart';
 import 'package:telsoworld/models/story_model.dart';
 
 class StoryViewerScreen extends StatefulWidget {
@@ -333,7 +336,35 @@ class _StoryViewerScreenState extends State<StoryViewerScreen>
                             style: TextStyle(color: Colors.white, fontSize: 10),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          icon: const Icon(Icons.more_vert, color: Colors.white, size: 22),
+                          tooltip: 'Options',
+                          onPressed: () {
+                            _animController?.stop();
+                            _videoController?.pause();
+                            final storage = Get.isRegistered<StorageService>()
+                                ? Get.find<StorageService>()
+                                : null;
+                            final myId = storage?.getUserId() ?? 0;
+                            UgcModerationSheet.showPostOptions(
+                              context,
+                              contentId: story.id,
+                              contentType: 'story',
+                              creatorUserId: group.userId,
+                              creatorName: group.username.isNotEmpty ? group.username : group.name,
+                              shareUrl: '',
+                              subject: story.caption.isNotEmpty ? story.caption : 'Telso World Story',
+                              isSelf: myId > 0 && myId == group.userId,
+                              onHideContent: () {
+                                if (mounted) _nextStory();
+                              },
+                              onBlockUser: (_) {
+                                if (mounted) Navigator.of(context).pop();
+                              },
+                            );
+                          },
+                        ),
                         IconButton(
                           icon: const Icon(Icons.close, color: Colors.white, size: 24),
                           onPressed: () => Navigator.of(context).pop(),
