@@ -4,7 +4,7 @@
 **Live Production API:** [https://telsoworld.com](https://telsoworld.com)  
 **Production Server:** VPS `66.116.246.135` (`/var/www/telsoworld/app`) — Node.js & PostgreSQL  
 **Current Mobile Build:** Release App Bundle `.aab` (Google Play Store)  
-**Latest Version Code:** **`2016`** (`v1.0.2+2016`)  
+**Latest Version Code:** **`2017`** (`v1.0.2+2017`)  
 **Maintained By:** Development Team  
 
 ---
@@ -22,11 +22,27 @@
 
 ### 📅 03 December 2026 (Thursday)
 - **Status:** ✅ Completed & Deployed  
-- **Time Logged:** 07:52 PM IST  
-- **Latest Build:** `app-release.aab` (**`versionCode: 2016`**, Size: 82 MB)  
-- **Hours Invested:** 4.0 hrs
+- **Time Logged:** 08:20 PM IST  
+- **Latest Build:** `app-release.aab` (**`versionCode: 2017`**, Size: 82 MB)  
+- **Hours Invested:** 7.5 hrs
 
-#### 🔹 Google Play Content Ratings Policy & UGC Safety Overhaul
+#### 🔹 2. Live Video Timer, Telso World Logo Outro + Tune, and Instagram "Use Audio" System
+- **Problem / Requirement:** Add live playback timer at bottom of videos, play an animated Telso World logo + signature tune at the end of every video, and build an Instagram-style "Use Audio" system so creators can reuse sounds from any reel/video.
+- **What Was Built:**
+  - **Live Video Timer & Progress Bar (`TelsoVideoTimerBar`)**: Real-time `MM:SS / MM:SS` tabular running clock + scrubbable bar integrated on Home Feed videos, Fullscreen Reels, Profile Reels Viewer, Ads Reels, and Upload Preview.
+  - **Telso World Branded Outro + Signature Chime Tune (`assets/audio/telso_world_outro.mp4`, `TelsoVideoOutroOverlay`, `TelsoOutroTunePlayer`, `TelsoVideoEndController`)**: Synthesized a 2.0s harmonic bell outro tune (`44.1kHz AAC`), synced with an animated Telso World logo & `@username` end-card overlay that triggers automatically at the end of every video before looping.
+  - **Instagram-Style "Use Audio" Frontend (`AudioDetailScreen`, `ReelUploadScreen`)**:
+    - Tapping any reel's audio pill (`Use Audio`) or spinning music disc opens `AudioDetailScreen` with rotating album art, live audio preview player, grid of all reels using that sound, and `Use Audio` CTA.
+    - Enhanced `ReelUploadScreen` with `preselectedAudio`, live audio preview during clip inspection, and interactive **Trending Audio Picker (`GET /api/reporter/audios`)**.
+    - Added live reused audio playback on Photo Posts with attached sounds in `FeedScreen`.
+  - **Server FFmpeg Audio Extraction & Video Merging (`server/utils/media.js`, `server/routes/reporter.js`, `server/db.js`, `server/schema.sql`)**:
+    - Added `audio_id`, `audio_url`, `audio_source_video_id` schema columns.
+    - Built `extractAudioTrack` and `mergeAudioIntoVideo` (FFmpeg `-stream_loop -1 -c:v libx264 -c:a aac -shortest`) so new videos uploaded with reused audio embed the real soundtrack in the `.mp4`.
+    - Built `GET /api/reporter/audio/:id` (with lazy FFmpeg extraction for older reels) and `GET /api/reporter/audios`.
+- **Files Modified**: `assets/audio/telso_world_outro.mp4`, `pubspec.yaml`, `lib/core/widgets/telso_video_player_overlays.dart`, `lib/views/audio/audio_detail_screen.dart`, `lib/views/upload/reel_upload_view.dart`, `lib/views/feed/feed_view.dart`, `lib/views/profile/profile_reels_viewer_screen.dart`, `lib/views/ads/ads_view.dart`, `lib/core/constants/api_endpoints.dart`, `server/schema.sql`, `server/utils/media.js`, `server/db.js`, `server/routes/reporter.js`.
+- **Deployment / Build Artifacts**: Deployed to VPS `66.116.246.135` (`pm2 reload telsoworld`), built signed `app-release.aab` (`versionCode: 2017`, 82 MB).
+
+#### 🔹 1. Google Play Content Ratings Policy & UGC Safety Overhaul
 - **Problem / Requirement:** Google Play rejected release (`Version code 2010`, `IN_APP_EXPERIENCE-5517.png`) citing *Violation of Content Ratings policy — The content rating may be inaccurate*, highlighting unfiltered User-Generated Content (social posts, death/funeral scene, devotional posts, viral reels) vs in-app rating & UGC moderation gaps.
 - **What Was Built / Fixed:**
   - **Unified In-App Report & Block Controls (`ugc_moderation_sheet.dart`)**: Added **Report Content** (with categorized reasons: *Sensitive/Graphic*, *Mature 18+*, *Child Safety/CSAE*, *Harassment/Hate*, *Spam*) and **Block Creator** controls directly in Home Feed (`⋮`), Fullscreen Reels (`⋮`), Profile Reels Viewer (`⋮`), Story Viewer (`⋮`), and Ads Reels (`⋮`).
